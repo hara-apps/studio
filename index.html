@@ -2,6 +2,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Студия монтажа</title>
+<!-- board:8f62db48ed76 -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <!--
   ═══ СТУДИЯ МОНТАЖА: ПРАВКА ЛИСТА, А НЕ РЕНДЕР ═══
@@ -117,7 +118,7 @@ const BASE = (Q.get('pdf') || '').replace(/\/+$/, '');
 const NUM = parseInt(Q.get('p') || '0', 10);
 const NS = Q.get('ns') || '';
 const INIT = (tg && tg.initData) || '';
-const VERSION = '8bd5ef693959';
+const VERSION = '2494354cccaa';
 const $ = (id) => document.getElementById(id);
 const say = (t, c) => { const e = $('say'); e.textContent = t || ''; e.className = c || ''; };
 
@@ -456,6 +457,19 @@ function panel() {
     return;
   }
   if (TAB === 'sound') {
+    if (S.buses) {
+      /* ШИНЫ ЗВУКА СЕРИИ («Киностудия», этап 5.3): громкость голоса, музыки и эффектов - множитель шины;
+         правка уходит в лист и возвращается в серию при сохранении */
+      for (const [k, n] of [['voice', 'Голос'], ['music', 'Музыка'], ['sfx', 'Эффекты']]) {
+        const r = line(p, n);
+        const sl = document.createElement('input'); sl.type = 'range'; sl.min = 0; sl.max = 200; sl.step = 5;
+        sl.dataset.bus = k;
+        sl.value = Math.round((S.buses[k] == null ? 1 : +S.buses[k]) * 100);
+        const o = document.createElement('span'); o.textContent = sl.value + '%';
+        sl.onpointerdown = () => push(); sl.oninput = () => { S.buses[k] = +sl.value / 100; o.textContent = sl.value + '%'; };
+        r.appendChild(sl); r.appendChild(o);
+      }
+    }
     const m = S.music;
     btns(line(p, 'Музыка'), [[true, 'Вкл'], [false, 'Выкл']], !!m.on, (v) => { push(); m.on = v; if (v && !m.prompt) m.prompt = 'uplifting background music'; panel(); });
     if (m.on) {
