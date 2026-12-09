@@ -255,12 +255,26 @@ async function act(what, key, arg, msg) {
   waitChange(B.version);
 }
 
+/* ОЖИДАНИЕ ПО СТАТУСУ ЗАДАЧИ, А НЕ ПО ТАЙМЕРУ: пока снимок говорит busy (идёт задача серии - оживление, липсинк,
+   финал), доска ждёт дальше; задача кончилась (busy пуст) - перерисовка и итог, даже если версия та же (неудачное
+   оживление ничего не меняет). Живой прогон 09.12: оживление шло 351 с, доска бросала ожидание через 180 с.
+   Без busy - прежние 3 минуты; потолок с busy - 30 минут. */
+const WAIT_IDLE_MS = 180000, WAIT_BUSY_MS = 1800000;
 function waitChange(was) {
-  const t0 = Date.now(); clearInterval(WAIT);
+  const t0 = Date.now(); let seenBusy = false; clearInterval(WAIT);
+  const stop = () => { clearInterval(WAIT); WAIT = null; };
   WAIT = setInterval(async () => {
     let j = null; try { j = await fetchSnap(); } catch (e) { return; }
-    if (j.version !== was) { clearInterval(WAIT); WAIT = null; B = j; render(); say(j.note || 'Доска обновлена.', 'ok'); }
-    else if (Date.now() - t0 > 180000) { clearInterval(WAIT); WAIT = null; say('Бот ещё работает - обнови доску позже.'); }
+    if (j.version !== was && !j.busy) { stop(); B = j; render(); say(j.note || 'Доска обновлена.', 'ok'); return; }
+    if (j.busy) {
+      seenBusy = true;
+      if (j.version !== was) { B = j; was = j.version; render(); }
+      if (Date.now() - t0 > WAIT_BUSY_MS) { stop(); say('Бот всё ещё работает над «' + j.busy + '» - обнови доску позже.'); }
+      else say('Бот работает: ' + j.busy + '… Прогресс - в чате.', 'ok');
+      return;
+    }
+    if (seenBusy) { stop(); B = j; render(); say(j.note || 'Задача закончилась - итог в чате.', 'ok'); return; }
+    if (Date.now() - t0 > WAIT_IDLE_MS) { stop(); say('Бот ещё работает - обнови доску позже.'); }
   }, 2500);
 }
 
