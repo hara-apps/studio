@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Студия монтажа</title>
-<!-- board:7efb91d3761e -->
+<!-- board:1ca2dc8191a7 -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <!--
   ═══ СТУДИЯ МОНТАЖА: ПРАВКА ЛИСТА, А НЕ РЕНДЕР ═══
@@ -113,12 +113,12 @@ footer button{flex:1}
 const tg = window.Telegram && window.Telegram.WebApp;
 try { if (tg) { tg.ready(); tg.expand(); } } catch (e) {}
 const Q = new URLSearchParams(location.search);
-const API = (Q.get('api') || 'https://rtc.harma.cc').replace(/\/+$/, '');
+const API = (Q.get('api') || 'https://hara-search.laynenorstrud.workers.dev').replace(/\/+$/, '');
 const BASE = (Q.get('pdf') || '').replace(/\/+$/, '');
 const NUM = parseInt(Q.get('p') || '0', 10);
 const NS = Q.get('ns') || '';
 const INIT = (tg && tg.initData) || '';
-const VERSION = '8075eab3853a';
+const VERSION = '9c4bb785d862';
 const $ = (id) => document.getElementById(id);
 const say = (t, c) => { const e = $('say'); e.textContent = t || ''; e.className = c || ''; };
 
