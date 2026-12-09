@@ -165,18 +165,37 @@ window.addEventListener('pointerup', (e) => {
   const s = DRAG.s; DRAG.ghost = null; DRAG.s = null;
   if (!row) return;
   const sc = parseInt(row.dataset.scene, 10);
-  const keys = [...row.querySelectorAll('.card')].map((x) => x.dataset.key).filter((k) => k !== s.key);
+  // ПОЗИЦИЯ - ПО ПОЛНОМУ СПИСКУ СЦЕНЫ, А НЕ ПО ВИДИМЫМ КАРТОЧКАМ: при фильтре «на проверку и брак» часть шотов
+  // скрыта, и индекс среди видимых ставил шот не туда (разбор 09.12)
+  const full = ((B.scenes.find((x) => x.n === sc) || {}).shots || []).map((x) => x.key);
+  const keys = full.filter((k) => k !== s.key);
   let idx = keys.length;
   if (over && over.dataset.key !== s.key) idx = keys.indexOf(over.dataset.key);
   act('move', s.key, { scene: sc, index: Math.max(0, idx) }, 'Переношу шот ' + s.key + '…');
   setTimeout(() => { DRAG.moved = false; }, 50);
 });
 
-function closeSheet() { const sh = $('sheet'); sh.classList.remove('open'); sh.innerHTML = ''; OPEN = null; }
+function closeSheet() {
+  const sh = $('sheet'); sh.classList.remove('open'); sh.innerHTML = ''; OPEN = null;
+  try { tg && tg.BackButton && tg.BackButton.hide(); } catch (e) {}
+}
+/* ПОДТВЕРЖДЕНИЕ - ДИАЛОГОМ TELEGRAM: confirm() в WebView части клиентов не показывается или блокируется;
+   старый клиент без showConfirm (или с отказом метода) - обычный confirm */
+function ask(text) {
+  return new Promise((res) => {
+    try {
+      if (tg && tg.showConfirm) { tg.showConfirm(text, (ok) => res(!!ok)); return; }
+    } catch (e) {}
+    res(window.confirm(text));
+  });
+}
+/* «НАЗАД» TELEGRAM ЗАКРЫВАЕТ КАРТОЧКУ ШОТА, а не всю доску */
+try { if (tg && tg.BackButton) tg.BackButton.onClick(() => { if (OPEN) closeSheet(); }); } catch (e) {}
 function btn(t, f, on) { const b = document.createElement('button'); b.textContent = t; if (on) b.className = 'on'; b.onclick = f; return b; }
 
 function detail(s) {
   OPEN = s.key;
+  try { tg && tg.BackButton && tg.BackButton.show(); } catch (e) {}
   const sh = $('sheet'); sh.innerHTML = ''; sh.classList.add('open');
   const top = document.createElement('div'); top.className = 'bar';
   top.appendChild(btn('✕', closeSheet)); const h = document.createElement('b'); h.textContent = 'Шот ' + s.key + ' · ' + s.dur + ' с · ' + s.cost;
@@ -190,7 +209,11 @@ function detail(s) {
       view.innerHTML = '';
       if (t.preview) { const v = document.createElement('video'); v.src = media(t.preview); v.controls = true; v.playsInline = true;
         document.querySelectorAll('video').forEach((x) => { x.pause(); }); view.appendChild(v); v.play().catch(() => {}); }
-      if (!t.approved && t.id) choose.style.display = ''; choose.onclick = () => act('take', s.key, { id: t.id }, 'Выбираю дубль…');
+      // КНОПКА ВЫБОРА - ТОЛЬКО У НЕУТВЕРЖДЁННОГО ДУБЛЯ: тап по утверждённому её прячет и снимает действие (разбор 09.12:
+      // кнопка оставалась от прошлого тапа и «выбирала» уже выбранный дубль)
+      const can = !t.approved && !!t.id;
+      choose.style.display = can ? '' : 'none';
+      choose.onclick = can ? () => act('take', s.key, { id: t.id }, 'Выбираю дубль…') : null;
     }, t.approved));
   }
   const choose = btn('Взять этот дубль', () => {}); choose.style.display = 'none';
@@ -202,7 +225,7 @@ function detail(s) {
   if (s.badges.anim) a.appendChild(btn('🖼 Снять оживление', () => act('unanim', s.key, {}, 'Возвращаю статичный кадр…')));
   if (s.can.lipsync) a.appendChild(btn(s.marked_lip ? '💬 Снять отметку липсинка' : '👄 Липсинк', () => act('lip', s.key, { on: !s.marked_lip }, ''), s.marked_lip));
   if (s.badges.lipsync) a.appendChild(btn('🚫 Снять липсинк', () => act('unlip', s.key, {}, 'Снимаю липсинк…')));
-  a.appendChild(btn('🗑 Удалить шот', () => { if (confirm('Удалить шот ' + s.key + '?')) act('delete', s.key, {}, 'Удаляю шот…'); }));
+  a.appendChild(btn('🗑 Удалить шот', async () => { if (await ask('Удалить шот ' + s.key + '?')) act('delete', s.key, {}, 'Удаляю шот…'); }));
   sh.appendChild(a);
   const l1 = document.createElement('label'); l1.textContent = 'Что в кадре'; sh.appendChild(l1);
   const desc = document.createElement('textarea'); desc.rows = 3; desc.value = s.desc; sh.appendChild(desc);
