@@ -20,12 +20,13 @@ html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); font:1
 #top{ display:flex; align-items:center; gap:6px; padding:6px 6px 4px; border-bottom:1px solid var(--line); background:var(--card); }
 #tabs{ flex:1; display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; align-items:center; min-height:46px; }
 #tabs::-webkit-scrollbar{ display:none; }
-.tab{ position:relative; flex:0 0 auto; width:44px; height:44px; border-radius:9px; border:2px solid var(--line); padding:0; overflow:hidden; background:#000; }
+.tab{ position:relative; scroll-margin:4px; flex:0 0 auto; width:44px; height:44px; border-radius:9px; border:2px solid var(--line); padding:0; overflow:hidden; background:#000; }
 .tab.on{ border-color:var(--acc); }
 .tab canvas{ width:100%; height:100%; display:block; }
 .tab .dot{ position:absolute; right:3px; top:3px; width:8px; height:8px; border-radius:50%; background:var(--acc); box-shadow:0 0 0 2px #000; }
 .tab .x{ position:absolute; left:0; top:0; width:18px; height:18px; font-size:11px; line-height:18px; text-align:center; background:rgba(0,0,0,.7); color:#fff; border-bottom-right-radius:8px; }
 .tab .ld{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--dim); }
+.sync{ flex:0 0 auto; width:44px; height:44px; border-radius:9px; border:2px solid var(--line); background:none; color:var(--ink); font-size:19px; padding:0; }
 .plus{ flex:0 0 auto; width:44px; height:44px; border-radius:9px; border:2px dashed var(--line); background:none; color:var(--dim); font-size:22px; padding:0; }
 button{ background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:7px 9px; font:inherit; cursor:pointer; }
 button:disabled{ opacity:.4; }
@@ -73,7 +74,7 @@ body.busy #top button, body.busy #bar button, body.busy #ctx button, body.busy #
 </style>
 <div id="app">
   <div id="top">
-    <div id="tabs"></div>
+    <div id="tabs"></div><div id="tabx" style="display:flex;gap:6px"></div>
     <button id="undo" class="ic" title="Отменить">↩</button><button id="redo" class="ic" title="Вернуть">↪</button>
     <button id="save" class="save" title="Сохранить на холст в чат">💾 На холст</button>
   </div>
@@ -158,8 +159,12 @@ function renderTabs() {
     if (t === CUR && TABS.length > 1) { const x = el('div', { className: 'x', textContent: '✕' }); x.onclick = (e) => { e.stopPropagation(); closeTab(t); }; b.appendChild(x); }
     b.onclick = () => { if (t !== CUR && t.base) { CUR = t; Z = 1; PX = PY = 0; after(true); } };
     box.appendChild(b);
+    if (t === CUR) setTimeout(() => { try { b.scrollIntoView({ inline: 'nearest', block: 'nearest' }); } catch (e) {} }, 0);
   });
-  const p = el('button', { className: 'plus', textContent: '＋', title: 'Ещё картинка' }); p.onclick = addSheet; box.appendChild(p);
+  // «＋» И «🔄» ВНЕ ПРОКРУТКИ: при четырёх вкладках они уезжали за край полосы, и подгрузить было нечем
+  const bx = $('tabx'); bx.innerHTML = '';
+  const p = el('button', { className: 'plus', textContent: '＋', title: 'Ещё картинка' }); p.onclick = addSheet; bx.appendChild(p);
+  const r = el('button', { className: 'sync', textContent: '🔄', title: 'Подгрузить новые картинки из чата' }); r.onclick = syncChat; bx.appendChild(r);
 }
 function confirmBox(text, yes) {
   if (tg && tg.showConfirm) { try { tg.showConfirm(text, ok => { if (ok) yes(); }); return; } catch (e) {} }
@@ -449,7 +454,7 @@ function shut() { $('sheet').hidden = true; }
 $('shx').onclick = shut; $('sheet').onclick = (e) => { if (e.target === $('sheet')) shut(); };
 function imgURL(name) { return BASE + '/pdf/mtg/img/' + encodeURIComponent(name) + '?ticket=' + encodeURIComponent(TICKET); }
 function addSheet() {
-  const kids = [row([btn('📷 С телефона', () => { shut(); pickFile('tab'); }), btn('⬜ Чистый лист', () => { shut(); blank(); })])];
+  const kids = [row([btn('🔄 Новое из чата', () => { shut(); syncChat(); }), btn('📷 С телефона', () => { shut(); pickFile('tab'); }), btn('⬜ Чистый лист', () => { shut(); blank(); })])];
   kids.push(el('div', { className: 'grp', textContent: 'Мои работы' }));
   const w = (SNAP && SNAP.works) || [];
   if (!w.length) kids.push(el('div', { className: 'hint', textContent: 'Собираю миниатюры работ с холста… открой «＋» ещё раз через пару секунд.' }));
@@ -463,6 +468,7 @@ function addSheet() {
   kids.push(g); sheet('Ещё картинка во вкладку', kids);
   if (!w.length) snap().then(s => { SNAP = s; }).catch(() => {});
 }
+function syncChat() { send('sync', '', { tab: CUR, wait: 'Ищу новые картинки в чате…' }); }
 function openWork(it) {
   const have = TABS.find(t => t.num === it.num); if (have && have.base) { CUR = have; after(true); return; }
   if (TABS.length >= MAXTABS) { say('Вкладок не больше ' + MAXTABS + ' - закрой одну.', 'bad'); return; }
@@ -620,9 +626,17 @@ async function apply(s, t0, o) {
   else if (r.as === 'obj' && r.image && t) { const im = await fetchImg(r.image); const c = mk(im.width, im.height); c.getContext('2d').drawImage(im, 0, 0); CUR = t; addObj(t, c); CLIP = c; TOOL = 'move'; setTool('move'); }
   else if (r.as === 'new' && r.image && t) { setImage(t, await fetchImg(r.image)); t.num = r.num || t.num; t.title = r.title || t.title; t.dirty = false; CUR = t; Z = 1; PX = PY = 0; }
   else if (r.as === 'saved' && t) { t.num = r.num || t.num; t.dirty = false; }
+  // ВЫДАННОЕ В ЧАТ - НОВЫМИ ВКЛАДКАМИ (панорама, стикер, слои): дальше с ними работают тут же - вырезать, переносить
+  let first = null, skipped = 0;
+  for (const x of (r.extra || [])) {
+    if (TABS.length >= MAXTABS) { skipped++; continue; }
+    try { const nt = newTab({ title: x.title || 'из чата' }); setImage(nt, await fetchImg(x.image)); thumb(nt); first = first || nt; } catch (e) { skipped++; }
+  }
+  if (first && r.as !== 'base') { CUR = first; Z = 1; PX = PY = 0; }
   if (o && o.tab && !o.tab.base && r.as !== 'new') dropTab(o.tab);
-  const chat = r.as === 'chat' && o && o.chat && tg && tg.close;
-  say(s.note || 'Готово.', s.bad ? 'bad' : 'ok', chat ? ['↗ В чат', () => tg.close()] : null);
+  const chat = r.as === 'chat' && o && tg && tg.close;
+  const note = (s.note || 'Готово.') + (skipped ? ' Не влезло во вкладки: ' + skipped + ' (не больше ' + MAXTABS + ') - закрой лишние и нажми 🔄.' : '');
+  say(note, s.bad ? 'bad' : 'ok', chat ? (o.chat ? ['↗ В чат', () => tg.close()] : ['🔄 Проверить', syncChat]) : null);
 }
 
 // ═══ КЛАВИШИ НА КОМПЬЮТЕРЕ ═══
