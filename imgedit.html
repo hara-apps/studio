@@ -4,68 +4,559 @@
 <title>Редактор картинки</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <!--
-  ═══ РЕДАКТОР КАРТИНКИ (этап 3 Nano Banana 3, Ren 12.12) ═══
-  Картинка холста приходит от бота (снимок /pdf/mtg/project + файл /pdf/mtg/img/<имя>). Кисть, ластик, текст,
-  обрезка и «область» - в браузере, без модели. «На холст» и ИИ-операции: страница кладёт картинку
-  (и маску области) на песочницу (/pdf/mtg/up) и шлёт событие `img`; работу делает бот тем же кодом, что в чате,
-  результат приходит в чат и обратно сюда (новая версия снимка). Транспорт и пропуск - как у доски раскадровки.
+  ═══ РЕДАКТОР КАРТИНКИ (этап 3 Nano Banana 3, Ren 12.12; этап 4 - вкладки, объекты, «Ещё») ═══
+  Всё ручное - в браузере, без модели: кисть, ластик (возвращает исходник), текст-объект, выделение (вырезать,
+  копировать, стереть, кадрировать), объекты поверх картинки (тянуть, масштаб и поворот двумя пальцами или ручками),
+  слои, вкладки с несколькими картинками и буфер между ними, поворот и отражение, приближение двумя пальцами.
+  Работу модели и всё, что есть под картинкой в чате («⋯ Ещё»), делает бот: страница кладёт картинку на песочницу
+  (/pdf/mtg/up) и шлёт событие `img` со своим `req`; бот отвечает снимком /pdf/mtg/project с тем же `req`.
+  Транспорт и пропуск - как у доски раскадровки.
 -->
 <style>
-:root{ --bg:#0f1115; --card:#171a20; --ink:#e7e9ee; --dim:#9aa2b1; --line:#262b34; --acc:#f5c542; --bad:#fb7185; --ok:#34d399; }
+:root{ --bg:#0f1115; --card:#171a20; --ink:#e7e9ee; --dim:#9aa2b1; --line:#2a303a; --acc:#f5c542; --bad:#fb7185; --ok:#34d399; --ai:#7c6cf0; }
 *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); font:14px/1.35 -apple-system,system-ui,Segoe UI,Roboto,sans-serif; overflow:hidden; }
-#wrap{ position:fixed; top:0; left:0; right:0; bottom:var(--panel,230px); display:flex; align-items:center; justify-content:center;
-  background:repeating-conic-gradient(#20242c 0 25%, #171a20 0 50%) 0 0/20px 20px; }
-#view{ touch-action:none; max-width:100%; max-height:100%; }
-#panel{ position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line);
-  padding:6px 8px calc(8px + env(safe-area-inset-bottom)); max-height:52vh; overflow-y:auto; }
-.bar{ display:flex; gap:5px; flex-wrap:wrap; margin:4px 0; align-items:center; }
-button{ background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:7px 9px; font:inherit; }
-button.on{ border-color:var(--acc); color:var(--acc); } button:disabled{ opacity:.45; }
-button.ai{ border-color:#6d5bd0; } button.save{ border-color:var(--ok); color:var(--ok); }
-.dot{ width:24px; height:24px; border-radius:50%; border:2px solid transparent; padding:0; }
-.dot.on{ border-color:#fff; }
-input[type=range]{ flex:1; min-width:90px; }
-input[type=text]{ flex:1; min-width:120px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px; font:inherit; }
-#say{ min-height:18px; color:var(--dim); font-size:12px; margin:2px 0; } #say.bad{ color:var(--bad); } #say.ok{ color:var(--ok); }
-.lbl{ color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.05em; margin-top:6px; }
+html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); font:14px/1.3 -apple-system,system-ui,Segoe UI,Roboto,sans-serif; overflow:hidden; overscroll-behavior:none; -webkit-user-select:none; user-select:none; }
+#app{ position:fixed; inset:0; display:flex; flex-direction:column; }
+#top{ display:flex; align-items:center; gap:6px; padding:6px 6px 4px; border-bottom:1px solid var(--line); background:var(--card); }
+#tabs{ flex:1; display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; align-items:center; min-height:46px; }
+#tabs::-webkit-scrollbar{ display:none; }
+.tab{ position:relative; flex:0 0 auto; width:44px; height:44px; border-radius:9px; border:2px solid var(--line); padding:0; overflow:hidden; background:#000; }
+.tab.on{ border-color:var(--acc); }
+.tab canvas{ width:100%; height:100%; display:block; }
+.tab .dot{ position:absolute; right:3px; top:3px; width:8px; height:8px; border-radius:50%; background:var(--acc); box-shadow:0 0 0 2px #000; }
+.tab .x{ position:absolute; left:0; top:0; width:18px; height:18px; font-size:11px; line-height:18px; text-align:center; background:rgba(0,0,0,.7); color:#fff; border-bottom-right-radius:8px; }
+.tab .ld{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--dim); }
+.plus{ flex:0 0 auto; width:44px; height:44px; border-radius:9px; border:2px dashed var(--line); background:none; color:var(--dim); font-size:22px; padding:0; }
+button{ background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:7px 9px; font:inherit; cursor:pointer; }
+button:disabled{ opacity:.4; }
+.ic{ width:38px; height:38px; padding:0; font-size:17px; }
+.save{ border-color:var(--ok); color:var(--ok); height:38px; padding:0 10px; font-weight:600; }
+#stage{ position:relative; flex:1; overflow:hidden; display:flex; align-items:center; justify-content:center; touch-action:none; background:#0b0c10; }
+#view{ display:block; transform-origin:center center; image-rendering:auto;
+  background:repeating-conic-gradient(#2a2e36 0 25%, #1c1f25 0 50%) 0 0/16px 16px; box-shadow:0 0 0 1px #000; }
+#zreset{ position:absolute; right:8px; top:8px; padding:5px 8px; font-size:12px; background:rgba(15,17,21,.85); }
+#say{ min-height:18px; padding:3px 10px 0; color:var(--dim); font-size:12px; display:flex; gap:8px; align-items:center; }
+#say.bad{ color:var(--bad); } #say.ok{ color:var(--ok); }
+#say button{ padding:2px 8px; font-size:12px; }
+#ctx{ padding:2px 6px 4px; }
+.row{ display:flex; gap:5px; overflow-x:auto; scrollbar-width:none; align-items:center; padding:2px 0; }
+.row::-webkit-scrollbar{ display:none; }
+.row > button{ flex:0 0 auto; white-space:nowrap; }
+.row button.on{ border-color:var(--acc); color:var(--acc); }
+.row button.ai{ border-color:var(--ai); }
+.cdot{ flex:0 0 auto; width:26px; height:26px; border-radius:50%; border:2px solid transparent; padding:0; }
+.cdot.on{ border-color:#fff; box-shadow:0 0 0 2px var(--acc); }
+input[type=range]{ flex:1; min-width:80px; accent-color:var(--acc); }
+input[type=text], textarea{ flex:1; min-width:0; width:100%; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:9px; padding:8px; font:inherit; -webkit-user-select:text; user-select:text; }
+.hint{ color:var(--dim); font-size:12px; padding:0 2px; }
+#bar{ display:flex; border-top:1px solid var(--line); background:var(--card); padding:4px 2px calc(4px + env(safe-area-inset-bottom)); }
+#bar button{ flex:1; border:none; background:none; padding:4px 0; display:flex; flex-direction:column; align-items:center; gap:1px; border-radius:8px; color:var(--dim); }
+#bar button b{ font-size:19px; font-weight:400; line-height:22px; } #bar button i{ font-style:normal; font-size:10.5px; }
+#bar button.on{ color:var(--acc); background:rgba(245,197,66,.09); }
+body.busy #top button, body.busy #bar button, body.busy #ctx button, body.busy #stage{ pointer-events:none; opacity:.55; }
+#sheet{ position:fixed; inset:0; background:rgba(0,0,0,.5); display:flex; align-items:flex-end; z-index:5; }
+#sheet[hidden]{ display:none; }
+.sh{ width:100%; max-height:82vh; overflow-y:auto; background:var(--card); border-radius:16px 16px 0 0; padding:8px 10px calc(12px + env(safe-area-inset-bottom)); }
+.shh{ display:flex; align-items:center; justify-content:space-between; padding:2px 0 6px; font-weight:600; position:sticky; top:-8px; background:var(--card); }
+.grp{ color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.05em; margin:10px 0 4px; }
+.grid{ display:flex; flex-wrap:wrap; gap:6px; }
+.grid button{ flex:1 1 calc(50% - 6px); text-align:left; padding:9px 10px; }
+.grid button small{ color:var(--dim); margin-left:4px; }
+.works{ display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+.works button{ padding:0; aspect-ratio:1; overflow:hidden; border-radius:10px; position:relative; }
+.works img{ width:100%; height:100%; object-fit:cover; display:block; }
+.works span{ position:absolute; left:0; right:0; bottom:0; font-size:10px; background:rgba(0,0,0,.6); padding:2px 3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lay{ display:flex; align-items:center; gap:6px; padding:5px 0; border-bottom:1px solid var(--line); }
+.lay canvas{ width:40px; height:40px; border-radius:6px; background:repeating-conic-gradient(#2a2e36 0 25%, #1c1f25 0 50%) 0 0/10px 10px; flex:0 0 auto; }
+.lay .nm{ flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lay button{ padding:5px 7px; }
 </style>
-<div id="wrap"><canvas id="view"></canvas></div>
-<div id="panel">
-  <div id="say">Открываю картинку…</div>
-  <div class="bar" id="tools">
-    <button data-tool="brush" class="on">✏ Кисть</button><button data-tool="erase">🧽 Ластик</button>
-    <button data-tool="text">🔤 Текст</button><button data-tool="crop">✂ Обрезка</button><button data-tool="mask">🎯 Область</button>
-    <button id="undo">↩</button>
+<div id="app">
+  <div id="top">
+    <div id="tabs"></div>
+    <button id="undo" class="ic" title="Отменить">↩</button><button id="redo" class="ic" title="Вернуть">↪</button>
+    <button id="save" class="save" title="Сохранить на холст в чат">💾 На холст</button>
   </div>
-  <div class="bar" id="cols"></div>
-  <div class="bar"><span class="lbl">Размер</span><input id="size" type="range" min="2" max="120" value="18"></div>
-  <div class="bar" id="textbar" style="display:none"><input id="txt" type="text" placeholder="Текст, потом тап по картинке"></div>
-  <div class="bar" id="cropbar" style="display:none"><button id="cropok">✅ Обрезать</button><button id="cropno">Отмена</button></div>
-  <div class="bar" id="maskbar" style="display:none"><span style="color:var(--dim);font-size:12px">Закрась, что поменять, и нажми «✨ Правка»</span><button id="maskclr">Стереть область</button></div>
-  <div class="lbl">ИИ · Nano Banana 3</div>
-  <div class="bar"><input id="ask" type="text" placeholder="Что поменять? «сделай ночь», «добавь кота»"></div>
-  <div class="bar" id="aibar"></div>
-  <div class="bar"><button id="save" class="save">💾 На холст</button></div>
+  <div id="stage"><canvas id="view"></canvas><button id="zreset" hidden>⤢ 100%</button></div>
+  <div id="say">Открываю картинку…</div>
+  <div id="ctx"></div>
+  <div id="bar">
+    <button data-tool="move"><b>✋</b><i>Двигать</i></button>
+    <button data-tool="select"><b>⬚</b><i>Выделить</i></button>
+    <button data-tool="brush"><b>✏</b><i>Кисть</i></button>
+    <button data-tool="erase"><b>🧽</b><i>Ластик</i></button>
+    <button data-tool="text"><b>🔤</b><i>Текст</i></button>
+    <button data-tool="ai"><b>✨</b><i>ИИ</i></button>
+    <button id="morebtn"><b>⋯</b><i>Ещё</i></button>
+  </div>
 </div>
+<div id="sheet" hidden><div class="sh"><div class="shh"><span id="shtitle"></span><button id="shx" class="ic">✕</button></div><div id="shbody"></div></div></div>
+<input type="file" id="file" accept="image/*" hidden>
 <script>
 const tg = window.Telegram && window.Telegram.WebApp;
-if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
+if (tg) { try { tg.ready(); tg.expand(); if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (e) {} }
 const Q = new URLSearchParams(location.search);
 const API = (Q.get('api') || '{{API}}').replace(/\/+$/, ''), BASE = (Q.get('pdf') || '').replace(/\/+$/, '');
 const NUM = parseInt(Q.get('p') || '0', 10), NS = Q.get('ns') || '', INIT = (tg && tg.initData) || '';
 const $ = (i) => document.getElementById(i);
-const say = (t, c) => { $('say').textContent = t || ''; $('say').className = c || ''; };
+const el = (tag, props, kids) => { const e = document.createElement(tag); Object.assign(e, props || {}); (kids || []).forEach(k => e.appendChild(typeof k === 'string' ? document.createTextNode(k) : k)); return e; };
+let sayT = null;
+function say(t, c, btn) {
+  const s = $('say'); s.innerHTML = ''; s.className = c || ''; s.appendChild(document.createTextNode(t || ''));
+  if (btn) s.appendChild(el('button', { textContent: btn[0], onclick: btn[1] }));
+}
+const MAXSIDE = 2048, MAXTABS = 6;
+const COLORS = ['#ffffff', '#111111', '#f5c542', '#ef4444', '#22c55e', '#3b82f6', '#a855f7', '#f97316'];
 let TICKET = '', SNAP = null, BUSY = false;
-const view = $('view'), vx = view.getContext('2d');
-let work = document.createElement('canvas'), wx = work.getContext('2d');
-let orig = document.createElement('canvas'), ox = orig.getContext('2d');
-let mask = document.createElement('canvas'), mx = mask.getContext('2d');
-let tool = 'brush', color = '#ffffff', size = 18, undo = [], crop = null, maskUsed = false, drawing = false, last = null;
-const COLORS = ['#ffffff', '#111111', '#f5c542', '#ef4444', '#22c55e', '#3b82f6', '#a855f7'];
-COLORS.forEach((c, i) => { const b = document.createElement('button'); b.className = 'dot' + (i ? '' : ' on'); b.style.background = c;
-  b.onclick = () => { color = c; [...$('cols').children].forEach(x => x.classList.remove('on')); b.classList.add('on'); }; $('cols').appendChild(b); });
-$('size').oninput = function () { size = +this.value; };
+let TABS = [], CUR = null, TOOL = 'brush', COLOR = '#ffffff', SIZE = 18, CLIP = null, MASKMODE = false, TEXT = '', ASK = '';
+let Z = 1, PX = 0, PY = 0, seq = 0, LASSO = false;
+const view = $('view'), vx = view.getContext('2d'), stage = $('stage');
+const rid = () => (Date.now().toString(36) + Math.random().toString(36).slice(2, 6)).slice(-12);
+
+// ═══ ХОЛСТЫ И ВКЛАДКИ ═══
+function mk(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+function clone(c) { const d = mk(c.width, c.height); d.getContext('2d').drawImage(c, 0, 0); return d; }
+function newTab(o) {
+  const t = { id: 't' + (++seq) + Math.random().toString(36).slice(2, 6), num: (o && o.num) || 0, title: (o && o.title) || '',
+    base: null, orig: null, mask: null, maskUsed: false, objs: [], undo: [], redo: [], shared: false, dirty: !!(o && o.dirty),
+    holes: false, sel: null, selObj: null, th: mk(88, 88) };
+  TABS.push(t); return t;
+}
+function setImage(t, im) {
+  const k = Math.min(1, MAXSIDE / Math.max(im.width, im.height));
+  const b = mk(im.width * k, im.height * k); b.getContext('2d').drawImage(im, 0, 0, b.width, b.height);
+  t.base = b; t.orig = clone(b); t.mask = mk(b.width, b.height); t.maskUsed = false; t.objs = []; t.sel = null; t.selObj = null;
+  t.shared = false; t.holes = false;
+}
+function snapState(t) { return { base: t.base, orig: t.orig, objs: t.objs.map(o => Object.assign({}, o)), holes: t.holes }; }
+function push(t) { t = t || CUR; t.undo.push(snapState(t)); if (t.undo.length > 20) t.undo.shift(); t.redo = []; t.shared = true; t.dirty = true; t.ted = false; guard(); }
+function own(t) { if (t.shared) { t.base = clone(t.base); t.shared = false; } }
+function restore(t, s) {
+  t.base = s.base; t.orig = s.orig; t.objs = s.objs; t.holes = s.holes; t.shared = true; t.selObj = null; t.sel = null; t.dirty = true;
+  if (t.mask.width !== t.base.width || t.mask.height !== t.base.height) { t.mask = mk(t.base.width, t.base.height); t.maskUsed = false; }
+  after(true);
+}
+$('undo').onclick = () => { const t = CUR; if (!t || !t.undo.length) return; t.redo.push(snapState(t)); restore(t, t.undo.pop()); };
+$('redo').onclick = () => { const t = CUR; if (!t || !t.redo.length) return; t.undo.push(snapState(t)); restore(t, t.redo.pop()); };
+function guard() { try { if (!tg) return; if (TABS.some(t => t.dirty)) tg.enableClosingConfirmation(); else tg.disableClosingConfirmation(); } catch (e) {} }
+
+function drawObj(x, o) { if (o.hidden) return; x.save(); x.translate(o.x, o.y); x.rotate(o.rot || 0); x.drawImage(o.c, -o.w / 2, -o.h / 2, o.w, o.h); x.restore(); }
+function flat(t) { const c = mk(t.base.width, t.base.height), x = c.getContext('2d'); x.drawImage(t.base, 0, 0); t.objs.forEach(o => drawObj(x, o)); return c; }
+function thumb(t) {
+  if (!t.base) return; const x = t.th.getContext('2d'); x.clearRect(0, 0, 88, 88);
+  const k = Math.max(88 / t.base.width, 88 / t.base.height);
+  x.save(); x.translate(44 - t.base.width * k / 2, 44 - t.base.height * k / 2); x.scale(k, k);
+  x.drawImage(t.base, 0, 0); t.objs.forEach(o => drawObj(x, o)); x.restore();
+}
+function renderTabs() {
+  const box = $('tabs'); box.innerHTML = '';
+  TABS.forEach(t => {
+    const b = el('button', { className: 'tab' + (t === CUR ? ' on' : ''), title: t.title || 'картинка' });
+    b.appendChild(t.th);
+    if (!t.base) b.appendChild(el('div', { className: 'ld', textContent: '…' }));
+    if (t.dirty) b.appendChild(el('div', { className: 'dot', title: 'не сохранено на холст' }));
+    if (t === CUR && TABS.length > 1) { const x = el('div', { className: 'x', textContent: '✕' }); x.onclick = (e) => { e.stopPropagation(); closeTab(t); }; b.appendChild(x); }
+    b.onclick = () => { if (t !== CUR && t.base) { CUR = t; Z = 1; PX = PY = 0; after(true); } };
+    box.appendChild(b);
+  });
+  const p = el('button', { className: 'plus', textContent: '＋', title: 'Ещё картинка' }); p.onclick = addSheet; box.appendChild(p);
+}
+function confirmBox(text, yes) {
+  if (tg && tg.showConfirm) { try { tg.showConfirm(text, ok => { if (ok) yes(); }); return; } catch (e) {} }
+  if (window.confirm(text)) yes();
+}
+function closeTab(t) {
+  const go = () => { const i = TABS.indexOf(t); TABS.splice(i, 1); if (CUR === t) CUR = TABS[Math.max(0, i - 1)]; guard(); after(true); };
+  if (t.dirty) confirmBox('Правки этой вкладки не сохранены на холст. Закрыть?', go); else go();
+}
+
+// ═══ ВИД: вписать, приблизить ═══
+function fit() {
+  const t = CUR; if (!t || !t.base) return;
+  if (view.width !== t.base.width || view.height !== t.base.height) { view.width = t.base.width; view.height = t.base.height; }
+  const r = stage.getBoundingClientRect(), k = Math.min((r.width - 12) / t.base.width, (r.height - 12) / t.base.height);
+  view.style.width = (t.base.width * k) + 'px'; view.style.height = (t.base.height * k) + 'px'; zoom();
+}
+function zoom() { view.style.transform = 'translate(' + PX + 'px,' + PY + 'px) scale(' + Z + ')'; $('zreset').hidden = Math.abs(Z - 1) < .01 && !PX && !PY; }
+$('zreset').onclick = () => { Z = 1; PX = PY = 0; zoom(); render(); };
+new ResizeObserver(() => { fit(); render(); }).observe(stage);
+const pxk = () => view.width / view.getBoundingClientRect().width;
+function pt(e) { const r = view.getBoundingClientRect(); return { x: (e.clientX - r.left) * view.width / r.width, y: (e.clientY - r.top) * view.height / r.height }; }
+
+function render() {
+  const t = CUR; vx.clearRect(0, 0, view.width, view.height); if (!t || !t.base) return;
+  vx.drawImage(t.base, 0, 0); t.objs.forEach(o => drawObj(vx, o));
+  const k = pxk();
+  if (TOOL === 'ai' && t.maskUsed) { vx.globalAlpha = .45; vx.drawImage(t.mask, 0, 0); vx.globalAlpha = 1; }
+  if (t.sel && t.sel.w > 1) {
+    const s = t.sel; vx.fillStyle = 'rgba(0,0,0,.35)';
+    if (s.path) { vx.save(); vx.beginPath(); vx.rect(0, 0, view.width, view.height); s.path.forEach((q, i) => i ? vx.lineTo(q.x, q.y) : vx.moveTo(q.x, q.y)); vx.closePath(); vx.fill('evenodd'); vx.restore(); }
+    else { vx.fillRect(0, 0, view.width, s.y); vx.fillRect(0, s.y + s.h, view.width, view.height - s.y - s.h);
+    vx.fillRect(0, s.y, s.x, s.h); vx.fillRect(s.x + s.w, s.y, view.width - s.x - s.w, s.h); }
+    const edge = () => { if (s.path) { trace(vx, s.path); vx.stroke(); } else vx.strokeRect(s.x, s.y, s.w, s.h); };
+    vx.lineWidth = 2 * k; vx.setLineDash([6 * k, 4 * k]); vx.strokeStyle = '#000'; edge();
+    vx.lineDashOffset = 5 * k; vx.strokeStyle = TOOL === 'ai' ? '#a99bff' : '#fff'; edge(); vx.setLineDash([]); vx.lineDashOffset = 0;
+  }
+  const o = t.selObj;
+  if (o && t.objs.includes(o)) {
+    vx.save(); vx.translate(o.x, o.y); vx.rotate(o.rot || 0);
+    vx.lineWidth = 2 * k; vx.strokeStyle = '#f5c542'; vx.setLineDash([5 * k, 4 * k]); vx.strokeRect(-o.w / 2, -o.h / 2, o.w, o.h); vx.setLineDash([]);
+    vx.beginPath(); vx.moveTo(0, -o.h / 2); vx.lineTo(0, -o.h / 2 - 26 * k); vx.stroke();
+    [[o.w / 2, o.h / 2], [0, -o.h / 2 - 26 * k]].forEach(([hx, hy], i) => { vx.beginPath(); vx.arc(hx, hy, 9 * k, 0, 7); vx.fillStyle = i ? '#7c6cf0' : '#f5c542'; vx.fill(); vx.lineWidth = 2 * k; vx.strokeStyle = '#000'; vx.stroke(); });
+    vx.restore();
+  }
+}
+function after(full) { if (CUR) thumb(CUR); renderTabs(); if (full) { fit(); renderCtx(); } render(); guard(); }
+
+// ═══ ОБЪЕКТЫ ═══
+function local(o, p) { const c = Math.cos(-(o.rot || 0)), s = Math.sin(-(o.rot || 0)), dx = p.x - o.x, dy = p.y - o.y; return { x: dx * c - dy * s, y: dx * s + dy * c }; }
+function hitObj(t, p) { for (let i = t.objs.length - 1; i >= 0; i--) { const o = t.objs[i]; if (o.hidden) continue; const l = local(o, p); if (Math.abs(l.x) <= o.w / 2 && Math.abs(l.y) <= o.h / 2) return o; } return null; }
+function hitHandle(o, p) { const k = pxk(), l = local(o, p), r = 20 * k;
+  if (Math.hypot(l.x - o.w / 2, l.y - o.h / 2) < r) return 'scale';
+  if (Math.hypot(l.x, l.y + o.h / 2 + 26 * k) < r) return 'rot'; return ''; }
+function addObj(t, c, at, kind) {
+  const W = t.base.width, H = t.base.height, k = Math.min(1, .8 * W / c.width, .8 * H / c.height);
+  const o = { id: ++seq, kind: kind || 'img', c: c, w: c.width * k, h: c.height * k, x: at ? at.x : W / 2, y: at ? at.y : H / 2, rot: 0 };
+  push(t); t.objs.push(o); t.selObj = o; return o;
+}
+function dark(c) { return c === '#111111'; }
+function textCanvas(s, color, fs) {
+  const font = '800 ' + fs + 'px -apple-system,system-ui,Segoe UI,Roboto,sans-serif', m = mk(4, 4).getContext('2d'); m.font = font;
+  const lines = String(s).split('\n'), lh = fs * 1.18, w = Math.max.apply(null, lines.map(l => m.measureText(l).width)) + fs * .5, h = lh * lines.length + fs * .25;
+  const c = mk(w, h), x = c.getContext('2d'); x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+  x.lineWidth = Math.max(2, fs / 7); x.strokeStyle = dark(color) ? '#fff' : '#000'; x.fillStyle = color;
+  lines.forEach((l, i) => { const y = fs * .12 + lh * (i + .5); x.strokeText(l, w / 2, y); x.fillText(l, w / 2, y); });
+  return c;
+}
+function fsOf(t) { return SIZE * t.base.width / 260; }
+function retext(o) { const sc = o.w / o.c.width; o.c = textCanvas(o.text, o.color, o.fs); o.w = o.c.width * sc; o.h = o.c.height * sc; }
+function flip(c, h) { const d = mk(c.width, c.height), x = d.getContext('2d'); if (h) { x.translate(c.width, 0); x.scale(-1, 1); } else { x.translate(0, c.height); x.scale(1, -1); } x.drawImage(c, 0, 0); return d; }
+
+// ═══ ПРАВКИ ВСЕЙ КАРТИНКИ (мгновенно, без бота) ═══
+function cropTo(t, r) {
+  r = clampR(t, r); if (r.w < 8 || r.h < 8) { say('Рамка слишком маленькая', 'bad'); return; }
+  push(t); const cut = (c) => { const d = mk(r.w, r.h); d.getContext('2d').drawImage(c, -r.x, -r.y); return d; };
+  t.base = cut(t.base); t.orig = cut(t.orig); t.mask = mk(t.base.width, t.base.height); t.maskUsed = false; t.shared = false;
+  t.objs.forEach(o => { o.x -= r.x; o.y -= r.y; }); t.sel = null; Z = 1; PX = PY = 0; after(true); say('Обрезано.', 'ok');
+}
+function rotate(t, cw) {
+  push(t); const W = t.base.width, H = t.base.height;
+  const rot = (c) => { const d = mk(c.height, c.width), x = d.getContext('2d'); if (cw) { x.translate(c.height, 0); x.rotate(Math.PI / 2); } else { x.translate(0, c.width); x.rotate(-Math.PI / 2); } x.drawImage(c, 0, 0); return d; };
+  t.base = rot(t.base); t.orig = rot(t.orig); t.mask = mk(t.base.width, t.base.height); t.maskUsed = false; t.shared = false; t.sel = null;
+  t.objs.forEach(o => { const ox = o.x, oy = o.y; if (cw) { o.x = H - oy; o.y = ox; o.rot = (o.rot || 0) + Math.PI / 2; } else { o.x = oy; o.y = W - ox; o.rot = (o.rot || 0) - Math.PI / 2; } });
+  after(true);
+}
+function mirror(t, h) {
+  push(t); const W = t.base.width, H = t.base.height; t.base = flip(t.base, h); t.orig = flip(t.orig, h); t.shared = false;
+  t.mask = mk(W, H); t.maskUsed = false; t.sel = null;
+  t.objs.forEach(o => { if (h) o.x = W - o.x; else o.y = H - o.y; o.rot = -(o.rot || 0); o.c = flip(o.c, h); });
+  after(true);
+}
+function clampR(t, r) { const x = Math.max(0, Math.round(r.x)), y = Math.max(0, Math.round(r.y)); return { x, y, w: Math.round(Math.min(t.base.width, r.x + r.w) - x), h: Math.round(Math.min(t.base.height, r.y + r.h) - y) }; }
+function trace(x, pts) { x.beginPath(); pts.forEach((q, i) => i ? x.lineTo(q.x, q.y) : x.moveTo(q.x, q.y)); x.closePath(); }
+function region(t, s) {
+  const r = clampR(t, s), d = mk(r.w, r.h), x = d.getContext('2d');
+  if (s.path) { x.save(); x.translate(-r.x, -r.y); trace(x, s.path); x.clip(); x.drawImage(t.base, 0, 0); x.restore(); } else x.drawImage(t.base, -r.x, -r.y);
+  return { r, c: d };
+}
+function clearSel(t, s) { const x = t.base.getContext('2d'); if (s.path) { x.save(); trace(x, s.path); x.clip(); x.clearRect(0, 0, t.base.width, t.base.height); x.restore(); } else { const r = clampR(t, s); x.clearRect(r.x, r.y, r.w, r.h); } }
+function frame(t, a, b) {
+  const W = t.base.width, H = t.base.height; let w = W, h = W * b / a; if (h > H) { h = H; w = H * a / b; }
+  t.sel = { x: (W - w) / 2, y: (H - h) / 2, w, h }; setTool('select'); say('Подвинь рамку пальцем и нажми ⛶ Кадрировать.');
+}
+function selCut(copy) {
+  const t = CUR, s = t.sel; if (!s || s.w < 4 || s.h < 4) return;
+  const g = region(t, s); push(t);
+  if (!copy) { own(t); clearSel(t, s); t.holes = true; }
+  CLIP = g.c;
+  const o = { id: ++seq, kind: 'img', c: g.c, w: g.r.w, h: g.r.h, x: g.r.x + g.r.w / 2 + (copy ? g.r.w * .06 : 0), y: g.r.y + g.r.h / 2 + (copy ? g.r.h * .06 : 0), rot: 0 };
+  t.objs.push(o); t.selObj = o; t.sel = null; setTool('move');
+  say(copy ? 'Копия поверх - тяни её. Есть в буфере: 📋 Вставить в другой вкладке.' : 'Кусок вырезан - тяни его. Дыру закроет ✨ ИИ → 🩹 Заполнить.', 'ok');
+}
+function selErase() { const t = CUR, s = t.sel; if (!s) return; push(t); own(t); clearSel(t, s); t.holes = true; t.sel = null; after(true); }
+function paste() {
+  const t = CUR; if (!CLIP || !t) return; const o = addObj(t, CLIP); setTool('move');
+  if (TOOL !== 'move') setTool('move'); say('Вставлено - тяни, два пальца: размер и поворот.', 'ok'); return o;
+}
+
+// ═══ РИСОВАНИЕ ═══
+function lwid(t) { return SIZE * t.base.width / 700; }
+function strokeSeg(t, a, b) {
+  const lw = lwid(t);
+  if (TOOL === 'brush') { const x = t.base.getContext('2d'); x.strokeStyle = COLOR; x.lineWidth = lw; x.lineCap = x.lineJoin = 'round'; x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke(); }
+  else if (TOOL === 'erase') {
+    // ЛАСТИК ВОЗВРАЩАЕТ ИСХОДНИК (картинку, какой она пришла), а не прозрачность; работа - в рамке отрезка
+    const bx = Math.floor(Math.min(a.x, b.x) - lw), by = Math.floor(Math.min(a.y, b.y) - lw), bw = Math.ceil(Math.abs(a.x - b.x) + 2 * lw) + 2, bh = Math.ceil(Math.abs(a.y - b.y) + 2 * lw) + 2;
+    const c = mk(bw, bh), cx = c.getContext('2d'); cx.translate(-bx, -by); cx.lineWidth = lw; cx.lineCap = cx.lineJoin = 'round'; cx.strokeStyle = '#000';
+    cx.beginPath(); cx.moveTo(a.x, a.y); cx.lineTo(b.x, b.y); cx.stroke(); cx.globalCompositeOperation = 'source-in'; cx.drawImage(t.orig, 0, 0);
+    const x = t.base.getContext('2d'); x.save(); x.globalCompositeOperation = 'destination-out'; x.lineWidth = lw; x.lineCap = x.lineJoin = 'round';
+    x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke(); x.restore(); x.drawImage(c, bx, by);
+  } else if (TOOL === 'ai') { const x = t.mask.getContext('2d'); x.strokeStyle = '#ff2d55'; x.lineWidth = lw * 2; x.lineCap = x.lineJoin = 'round'; x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke(); t.maskUsed = true; }
+}
+
+// ═══ ЖЕСТЫ: один палец - инструмент, два - приближение (или размер и поворот объекта) ═══
+const PT = new Map(); let G = null;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), ang = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+function two() { const v = [...PT.values()]; return [v[0], v[1]]; }
+function cancelOne() {
+  const t = CUR; if (!G) return;
+  if (G.kind === 'stroke' && G.pushed) { const s = t.undo.pop(); if (s) { t.base = s.base; t.orig = s.orig; t.objs = s.objs; t.shared = true; } }
+  if (G.kind === 'sel' || G.kind === 'lasso') t.sel = G.prev;
+}
+stage.addEventListener('pointerdown', (e) => {
+  const t = CUR; if (BUSY || !t || !t.base || (e.target.closest && e.target.closest('button'))) return;
+  try { stage.setPointerCapture(e.pointerId); } catch (x) {}
+  PT.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (PT.size === 2) {
+    cancelOne(); const [a, b] = two(), o = t.selObj;
+    if (o && (TOOL === 'move' || TOOL === 'text')) { if (!G || !G.moved) push(t); G = { kind: 'pinch', o, d0: dist(a, b), a0: ang(a, b), w0: o.w, h0: o.h, r0: o.rot || 0, moved: true }; }
+    else G = { kind: 'zoom', d0: dist(a, b), z0: Z, m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, px0: PX, py0: PY };
+    render(); return;
+  }
+  if (PT.size > 2) return;
+  const p = pt(e);
+  if (TOOL === 'move' || TOOL === 'text') {
+    const o = t.selObj, h = o && hitHandle(o, p);
+    if (h) { push(t); G = { kind: h, o, p0: p, d0: Math.max(1, dist(p, o)), w0: o.w, h0: o.h, moved: true }; return; }
+    const hit = hitObj(t, p);
+    if (hit) { t.selObj = hit; t.ted = false; G = { kind: 'drag', o: hit, dx: p.x - hit.x, dy: p.y - hit.y, moved: false }; if (hit.kind === 'text') { TEXT = hit.text; COLOR = hit.color; } renderCtx(); render(); return; }
+    if (TOOL === 'text') {
+      if (!TEXT.trim()) { t.selObj = null; renderCtx(); render(); say('Напиши текст в поле ниже, потом тапни по картинке.', 'bad'); const i = $('txt'); if (i) i.focus(); return; }
+      const fs = fsOf(t), c = textCanvas(TEXT.trim(), COLOR, fs), o2 = addObj(t, c, p, 'text'); o2.text = TEXT.trim(); o2.color = COLOR; o2.fs = fs; o2.w = c.width; o2.h = c.height;
+      t.ted = true; G = { kind: 'drag', o: o2, dx: 0, dy: 0, moved: true }; after(false); renderCtx(); return;
+    }
+    if (t.selObj) { t.selObj = null; renderCtx(); render(); }
+    G = { kind: 'pan', s: { x: e.clientX, y: e.clientY }, px0: PX, py0: PY }; return;
+  }
+  if (TOOL === 'select' || (TOOL === 'ai' && !MASKMODE)) {
+    const s = t.sel;
+    if (s && p.x > s.x && p.x < s.x + s.w && p.y > s.y && p.y < s.y + s.h) { G = { kind: 'selmove', dx: p.x - s.x, dy: p.y - s.y }; return; }
+    if (LASSO) { G = { kind: 'lasso', prev: s, pts: [p] }; t.sel = { x: p.x, y: p.y, w: 0, h: 0, path: G.pts }; render(); return; }
+    G = { kind: 'sel', x0: p.x, y0: p.y, prev: s }; t.sel = { x: p.x, y: p.y, w: 0, h: 0 }; render(); return;
+  }
+  if (TOOL === 'brush' || TOOL === 'erase') { push(t); own(t); G = { kind: 'stroke', last: p, pushed: true }; strokeSeg(t, p, { x: p.x + .1, y: p.y + .1 }); render(); return; }
+  if (TOOL === 'ai' && MASKMODE) { G = { kind: 'stroke', last: p, pushed: false }; strokeSeg(t, p, { x: p.x + .1, y: p.y + .1 }); render(); }
+});
+stage.addEventListener('pointermove', (e) => {
+  if (!PT.has(e.pointerId) || !G) return; PT.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const t = CUR;
+  if (PT.size === 2) {
+    const [a, b] = two();
+    if (G.kind === 'zoom') { Z = Math.min(8, Math.max(1, G.z0 * dist(a, b) / G.d0)); const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; PX = G.px0 + m.x - G.m0.x; PY = G.py0 + m.y - G.m0.y; if (Z === 1) { PX = PY = 0; } zoom(); }
+    if (G.kind === 'pinch') { const s = dist(a, b) / G.d0; G.o.w = G.w0 * s; G.o.h = G.h0 * s; G.o.rot = G.r0 + ang(a, b) - G.a0; render(); }
+    return;
+  }
+  const p = pt(e);
+  if (G.kind === 'pan') { if (Z > 1) { PX = G.px0 + e.clientX - G.s.x; PY = G.py0 + e.clientY - G.s.y; zoom(); } return; }
+  if (G.kind === 'drag') { if (!G.moved) { push(t); G.moved = true; } G.o.x = p.x - G.dx; G.o.y = p.y - G.dy; render(); return; }
+  if (G.kind === 'scale') { const s = Math.max(.05, dist(p, G.o) / G.d0); G.o.w = G.w0 * s; G.o.h = G.h0 * s; render(); return; }
+  if (G.kind === 'rot') { G.o.rot = ang(G.o, p) + Math.PI / 2; render(); return; }
+  if (G.kind === 'sel') { t.sel = { x: Math.min(G.x0, p.x), y: Math.min(G.y0, p.y), w: Math.abs(p.x - G.x0), h: Math.abs(p.y - G.y0) }; render(); return; }
+  if (G.kind === 'lasso') { const l = G.pts[G.pts.length - 1]; if (dist(l, p) > 2 * pxk()) G.pts.push(p); const xs = G.pts.map(q => q.x), ys = G.pts.map(q => q.y);
+    const x0 = Math.min.apply(null, xs), y0 = Math.min.apply(null, ys); t.sel = { x: x0, y: y0, w: Math.max.apply(null, xs) - x0, h: Math.max.apply(null, ys) - y0, path: G.pts }; render(); return; }
+  if (G.kind === 'selmove') { const s = t.sel, ox = s.x, oy = s.y; s.x = Math.max(0, Math.min(t.base.width - s.w, p.x - G.dx)); s.y = Math.max(0, Math.min(t.base.height - s.h, p.y - G.dy));
+    if (s.path) s.path = s.path.map(q => ({ x: q.x + s.x - ox, y: q.y + s.y - oy })); render(); return; }
+  if (G.kind === 'stroke') { strokeSeg(t, G.last, p); G.last = p; render(); }
+});
+function up(e) {
+  if (!PT.has(e.pointerId)) return; PT.delete(e.pointerId);
+  const t = CUR, g = G;
+  if (PT.size === 0) {
+    G = null; if (!t) return;
+    if (g && (g.kind === 'sel' || g.kind === 'lasso')) { if (!t.sel || t.sel.w < 6 || t.sel.h < 6 || (t.sel.path && t.sel.path.length < 4)) t.sel = null; else t.sel = Object.assign(clampR(t, t.sel), t.sel.path ? { path: t.sel.path } : {}); renderCtx(); }
+    if (g && g.kind === 'stroke' && TOOL === 'ai') renderCtx();
+    after(false);
+  } else if (g && g.kind !== 'zoom' && g.kind !== 'pinch') G = null;
+}
+stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+stage.addEventListener('wheel', (e) => { e.preventDefault(); Z = Math.min(8, Math.max(1, Z * Math.exp(-e.deltaY * .0015))); if (Z === 1) PX = PY = 0; zoom(); }, { passive: false });
+
+// ═══ ИНСТРУМЕНТЫ И ПАНЕЛЬ НАД НИМИ ═══
+const HINT = {
+  move: 'Тяни объект пальцем. Два пальца - размер и поворот. Пустое место - двигать вид.',
+  select: 'Проведи рамку вокруг куска - или включи «Лассо» и обведи по контуру. Потом: вырезать, копировать, стереть, обрезать.',
+  brush: 'Рисуй пальцем. Два пальца - приблизить.',
+  erase: 'Ластик возвращает исходную картинку.',
+  text: 'Напиши текст и тапни по картинке - его можно двигать, менять цвет и размер.',
+  ai: 'Выдели рамкой, что поменять, и напиши словами. Без выделения - вся картинка.'
+};
+function setTool(t) {
+  TOOL = t; document.querySelectorAll('#bar [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  if (CUR && t !== 'move' && t !== 'text') CUR.selObj = null;
+  if (CUR && t !== 'select' && t !== 'ai') CUR.sel = null;
+  if (CUR && t === 'text' && CUR.selObj && CUR.selObj.kind !== 'text') CUR.selObj = null;
+  say(HINT[t] || ''); renderCtx(); render();
+}
+document.querySelectorAll('#bar [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+function btn(label, fn, cls) { const b = el('button', { textContent: label, className: cls || '' }); b.onclick = fn; return b; }
+function row(kids) { return el('div', { className: 'row' }, kids); }
+function colors(onpick) {
+  return COLORS.map(c => { const b = el('button', { className: 'cdot' + (c === COLOR ? ' on' : '') }); b.style.background = c; b.onclick = () => { COLOR = c; onpick && onpick(c); renderCtx(); }; return b; });
+}
+function sizer(oninput) { const r = el('input', { type: 'range', min: 2, max: 120, value: SIZE }); r.oninput = () => { SIZE = +r.value; oninput && oninput(); }; return r; }
+function renderCtx() {
+  const box = $('ctx'); box.innerHTML = ''; const t = CUR; if (!t || !t.base) return;
+  const o = t.selObj && t.objs.includes(t.selObj) ? t.selObj : null;
+  if (TOOL === 'brush') box.appendChild(row(colors().concat([sizer()])));
+  if (TOOL === 'erase') box.appendChild(row([el('span', { className: 'hint', textContent: 'Размер' }), sizer()]));
+  if (TOOL === 'text') {
+    const i = el('input', { type: 'text', id: 'txt', value: TEXT, placeholder: 'Текст - потом тап по картинке' });
+    i.oninput = () => { TEXT = i.value; const so = t.selObj; if (so && so.kind === 'text' && i.value.trim()) { if (!t.ted) { push(t); t.ted = true; } so.text = i.value.trim(); retext(so); after(false); } };
+    box.appendChild(row([i]));
+    box.appendChild(row(colors(() => { const so = t.selObj; if (so && so.kind === 'text') { push(t); so.color = COLOR; retext(so); after(false); } })
+      .concat([sizer(() => { const so = t.selObj; if (so && so.kind === 'text') { if (!t.ted) { push(t); t.ted = true; } const sc = so.w / so.c.width; so.fs = fsOf(t); so.c = textCanvas(so.text, so.color, so.fs); so.w = so.c.width * sc; so.h = so.c.height * sc; render(); } })])));
+  }
+  if (TOOL === 'move' || (TOOL === 'text' && o)) {
+    const k = [];
+    if (o) {
+      k.push(btn('⧉ Дубль', () => { push(t); const d = Object.assign({}, o, { id: ++seq, x: o.x + o.w * .08, y: o.y + o.h * .08 }); t.objs.push(d); t.selObj = d; after(true); }));
+      k.push(btn('📋 В буфер', () => { const c = mk(o.w, o.h), x = c.getContext('2d'); x.drawImage(o.c, 0, 0, o.w, o.h); CLIP = c; say('В буфере - 📋 Вставить в любой вкладке.', 'ok'); renderCtx(); }));
+      k.push(btn('⬆ Выше', () => { const i = t.objs.indexOf(o); if (i < t.objs.length - 1) { push(t); t.objs.splice(i, 1); t.objs.splice(i + 1, 0, o); after(false); } }));
+      k.push(btn('⬇ Ниже', () => { const i = t.objs.indexOf(o); if (i > 0) { push(t); t.objs.splice(i, 1); t.objs.splice(i - 1, 0, o); after(false); } }));
+      k.push(btn('✔ Впечатать', () => { push(t); own(t); drawObj(t.base.getContext('2d'), o); t.objs.splice(t.objs.indexOf(o), 1); t.selObj = null; after(true); }));
+      k.push(btn('🗑 Удалить', () => { push(t); t.objs.splice(t.objs.indexOf(o), 1); t.selObj = null; after(true); }));
+    }
+    if (CLIP) k.push(btn('📋 Вставить', paste));
+    k.push(btn('🖼 Фото поверх', () => pickFile('obj')));
+    k.push(btn('🧅 Слои' + (t.objs.length ? ' · ' + t.objs.length : ''), layersSheet));
+    box.appendChild(row(k));
+  }
+  if (TOOL === 'select') {
+    const s = t.sel, ok = s && s.w > 4;
+    box.appendChild(row(ok ? [btn('✂ Вырезать', () => selCut(false)), btn('⧉ Копировать', () => selCut(true)), btn('⛶ Кадрировать', () => cropTo(t, s)),
+      btn('🗑 Стереть', selErase), btn('✨ ИИ здесь', () => setTool('ai')), btn('✕', () => { t.sel = null; renderCtx(); render(); })]
+      : [btn(LASSO ? '✏ Лассо' : '⬚ Рамка', () => { LASSO = !LASSO; say(LASSO ? 'Обведи кусок пальцем по контуру.' : 'Проведи рамку по картинке.'); renderCtx(); }, 'on')].concat(CLIP ? [btn('📋 Вставить', paste)] : [])
+        .concat([btn('1:1', () => frame(t, 1, 1)), btn('4:5', () => frame(t, 4, 5)), btn('16:9', () => frame(t, 16, 9)), btn('9:16', () => frame(t, 9, 16))])));
+  }
+  if (TOOL === 'ai') {
+    const i = el('input', { type: 'text', id: 'ask', value: ASK, placeholder: 'Что поменять? «сделай ночь», «добавь кота»' }); i.oninput = () => { ASK = i.value; };
+    box.appendChild(row([i]));
+    const reg = (t.sel && t.sel.w > 4) || t.maskUsed;
+    const k = [btn(MASKMODE ? '🖌 Закрашиваю' : '⬚ Рамкой', () => { MASKMODE = !MASKMODE; renderCtx(); render(); say(MASKMODE ? 'Закрась пальцем, что поменять.' : 'Выдели рамкой, что поменять.'); }, 'on')];
+    if (reg) k.push(btn('Снять выделение', () => { t.sel = null; t.mask = mk(t.base.width, t.base.height); t.maskUsed = false; renderCtx(); render(); }));
+    (SNAP && SNAP.ops || []).forEach(op => {
+      if (op.key === 'fill' && !t.holes) return;
+      k.push(btn(op.label + (op.price ? ' · ' + op.price : ''), () => aiOp(op), 'ai'));
+    });
+    box.appendChild(row(k));
+    box.appendChild(el('div', { className: 'hint', textContent: (reg ? 'Правка - только внутри выделения. ' : '') + ((SNAP && SNAP.free_note) || '') }));
+  }
+}
+
+// ═══ ЛИСТЫ: «＋», «Ещё», слои, слова ═══
+function sheet(title, kids) { $('shtitle').textContent = title; const b = $('shbody'); b.innerHTML = ''; kids.forEach(k => b.appendChild(k)); $('sheet').hidden = false; }
+function shut() { $('sheet').hidden = true; }
+$('shx').onclick = shut; $('sheet').onclick = (e) => { if (e.target === $('sheet')) shut(); };
+function imgURL(name) { return BASE + '/pdf/mtg/img/' + encodeURIComponent(name) + '?ticket=' + encodeURIComponent(TICKET); }
+function addSheet() {
+  const kids = [row([btn('📷 С телефона', () => { shut(); pickFile('tab'); }), btn('⬜ Чистый лист', () => { shut(); blank(); })])];
+  kids.push(el('div', { className: 'grp', textContent: 'Мои работы' }));
+  const w = (SNAP && SNAP.works) || [];
+  if (!w.length) kids.push(el('div', { className: 'hint', textContent: 'Собираю миниатюры работ с холста… открой «＋» ещё раз через пару секунд.' }));
+  const g = el('div', { className: 'works' });
+  w.forEach(it => {
+    const b = el('button', { title: it.title || ('№' + it.num) });
+    if (it.thumb) b.appendChild(el('img', { src: imgURL(it.thumb), alt: '' }));
+    b.appendChild(el('span', { textContent: it.title || ('работа №' + it.num) }));
+    b.onclick = () => { shut(); openWork(it); }; g.appendChild(b);
+  });
+  kids.push(g); sheet('Ещё картинка во вкладку', kids);
+  if (!w.length) snap().then(s => { SNAP = s; }).catch(() => {});
+}
+function openWork(it) {
+  const have = TABS.find(t => t.num === it.num); if (have && have.base) { CUR = have; after(true); return; }
+  if (TABS.length >= MAXTABS) { say('Вкладок не больше ' + MAXTABS + ' - закрой одну.', 'bad'); return; }
+  const t = newTab({ num: it.num, title: it.title }); renderTabs();
+  send('load', '', { tab: t, cnum: it.num, wait: 'Открываю работу…' });
+}
+function blank() {
+  if (TABS.length >= MAXTABS) { say('Вкладок не больше ' + MAXTABS + ' - закрой одну.', 'bad'); return; }
+  const t = newTab({ dirty: true, title: 'чистый лист' }), c = mk(1024, 1024), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1024, 1024);
+  setImage(t, c); CUR = t; after(true); setTool('brush');
+}
+let PICK = 'tab';
+function pickFile(mode) { PICK = mode; $('file').value = ''; $('file').click(); }
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  try {
+    const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('картинка не читается')); i.src = URL.createObjectURL(f); });
+    if (PICK === 'obj' && CUR) { const k = Math.min(1, MAXSIDE / Math.max(im.width, im.height)), c = mk(im.width * k, im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); addObj(CUR, c); setTool('move'); after(true); return; }
+    if (TABS.length >= MAXTABS) { say('Вкладок не больше ' + MAXTABS + ' - закрой одну.', 'bad'); return; }
+    const t = newTab({ dirty: true, title: f.name || 'с телефона' }); setImage(t, im); CUR = t; after(true);
+    say('Фото открыто во вкладке. 💾 положит его на холст.', 'ok');
+  } catch (e) { say(String(e.message || e), 'bad'); }
+};
+function layersSheet() {
+  const t = CUR, kids = [];
+  if (!t.objs.length) kids.push(el('div', { className: 'hint', textContent: 'Слоёв поверх картинки пока нет. Они появляются, когда вырезаешь или копируешь кусок, пишешь текст, вставляешь фото.' }));
+  t.objs.slice().reverse().forEach(o => {
+    const c = mk(80, 80), x = c.getContext('2d'), k = Math.min(80 / o.c.width, 80 / o.c.height); x.drawImage(o.c, (80 - o.c.width * k) / 2, (80 - o.c.height * k) / 2, o.c.width * k, o.c.height * k);
+    const nm = el('div', { className: 'nm', textContent: o.kind === 'text' ? '«' + o.text + '»' : 'Объект ' + o.id });
+    nm.onclick = () => { t.selObj = o; shut(); setTool('move'); t.selObj = o; render(); renderCtx(); };
+    kids.push(el('div', { className: 'lay' }, [c, nm,
+      btn(o.hidden ? '🙈' : '👁', () => { push(t); o.hidden = !o.hidden; after(false); layersSheet(); }),
+      btn('⬆', () => { const i = t.objs.indexOf(o); if (i < t.objs.length - 1) { push(t); t.objs.splice(i, 1); t.objs.splice(i + 1, 0, o); after(false); layersSheet(); } }),
+      btn('⬇', () => { const i = t.objs.indexOf(o); if (i > 0) { push(t); t.objs.splice(i, 1); t.objs.splice(i - 1, 0, o); after(false); layersSheet(); } }),
+      btn('🗑', () => { push(t); t.objs.splice(t.objs.indexOf(o), 1); if (t.selObj === o) t.selObj = null; after(true); layersSheet(); })]));
+  });
+  const bc = mk(80, 80), bx = bc.getContext('2d'), bk = Math.min(80 / t.base.width, 80 / t.base.height); bx.drawImage(t.base, (80 - t.base.width * bk) / 2, (80 - t.base.height * bk) / 2, t.base.width * bk, t.base.height * bk);
+  kids.push(el('div', { className: 'lay' }, [bc, el('div', { className: 'nm', textContent: 'Картинка (фон)' })]));
+  if (t.objs.length) kids.push(row([btn('✔ Впечатать все слои в картинку', () => { push(t); own(t); const x = t.base.getContext('2d'); t.objs.forEach(o => drawObj(x, o)); t.objs = []; t.selObj = null; after(true); shut(); })]));
+  sheet('🧅 Слои', kids);
+}
+$('morebtn').onclick = moreSheet;
+function moreSheet() {
+  const t = CUR; if (!t || !t.base) return;
+  const kids = [el('div', { className: 'grp', textContent: '🖼 Картинка · сразу, бесплатно' })];
+  kids.push(el('div', { className: 'grid' }, [btn('⟳ Вправо 90°', () => { shut(); rotate(t, true); }), btn('⟲ Влево 90°', () => { shut(); rotate(t, false); }),
+    btn('⇋ Зеркально', () => { shut(); mirror(t, true); }), btn('⇅ Вверх ногами', () => { shut(); mirror(t, false); }),
+    btn('⛶ Кадр 1:1', () => { shut(); frame(t, 1, 1); }), btn('⛶ Кадр 4:5', () => { shut(); frame(t, 4, 5); }),
+    btn('⛶ Кадр 16:9', () => { shut(); frame(t, 16, 9); }), btn('⛶ Кадр 9:16', () => { shut(); frame(t, 9, 16); }),
+    btn('🧅 Слои', layersSheet), btn('⬜ Чистый лист', () => { shut(); blank(); })]));
+  ((SNAP && SNAP.more) || []).forEach(g => {
+    kids.push(el('div', { className: 'grp', textContent: g.title }));
+    kids.push(el('div', { className: 'grid' }, g.items.map(it => {
+      const b = el('button'); b.appendChild(document.createTextNode(it.label)); if (it.price) b.appendChild(el('small', { textContent: it.price }));
+      b.onclick = () => { if (it.ask) askSheet(it); else { shut(); more(it, ''); } }; return b;
+    })));
+  });
+  sheet('⋯ Ещё', kids);
+}
+function askSheet(it) {
+  const opt = it.ask === '?', ta = el('textarea', { rows: 3, placeholder: opt ? 'Слова по желанию - можно пусто' : it.ask });
+  const go = btn('Сделать' + (it.price ? ' · ' + it.price : ''), () => { const v = ta.value.trim(); if (!v && !opt) { ta.focus(); return; } shut(); more(it, v); }, 'ai');
+  sheet(it.label, [ta, row([go])]); setTimeout(() => ta.focus(), 50);
+}
+function more(it, text) {
+  const t = CUR;
+  send('cb', it.key, { tab: t, text: text, upload: t.dirty || !t.num, wait: it.label + ' - работаю…', chat: it.chat });
+}
+
+// ═══ ИИ И «НА ХОЛСТ» - СОБЫТИЕ БОТУ ═══
+function blob(c, type, q) { return new Promise(ok => c.toBlob(ok, type, q)); }
+async function flatBlob(t) { const c = flat(t); let b = await blob(c, 'image/png'); if (b.size > 8 * 1024 * 1024) b = await blob(c, 'image/jpeg', .92); return b; }
+function regionMask(t) {
+  const reg = (t.sel && t.sel.w > 4) || t.maskUsed; if (!reg) return null;
+  const c = mk(t.base.width, t.base.height), x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
+  if (t.maskUsed) { const w = mk(c.width, c.height), wx = w.getContext('2d'); wx.drawImage(t.mask, 0, 0); wx.globalCompositeOperation = 'source-in'; wx.fillStyle = '#fff'; wx.fillRect(0, 0, c.width, c.height); x.drawImage(w, 0, 0); }
+  if (t.sel && t.sel.w > 4) { x.fillStyle = '#fff'; if (t.sel.path) { trace(x, t.sel.path); x.fill(); } else x.fillRect(t.sel.x, t.sel.y, t.sel.w, t.sel.h); }
+  return c;
+}
+function holesMask(t) {
+  const f = flat(t), d = f.getContext('2d').getImageData(0, 0, f.width, f.height), m = mk(f.width, f.height), mx = m.getContext('2d'), md = mx.createImageData(f.width, f.height);
+  let n = 0; for (let i = 0; i < d.data.length; i += 4) { const hole = d.data[i + 3] < 128; if (hole) n++; md.data[i] = md.data[i + 1] = md.data[i + 2] = hole ? 255 : 0; md.data[i + 3] = 255; }
+  mx.putImageData(md, 0, 0); return n ? m : null;
+}
+async function aiOp(op) {
+  const t = CUR, text = ASK.trim();
+  if (op.key === 'edit' && !text) { say('Напиши, что поменять, в поле выше.', 'bad'); const i = $('ask'); if (i) i.focus(); return; }
+  if (op.key === 'cutobj' && !text) { say('Напиши, какой объект вырезать: «кота», «машину слева».', 'bad'); const i = $('ask'); if (i) i.focus(); return; }
+  let mask = null;
+  if (op.key === 'edit') { const m = regionMask(t); if (m) mask = await blob(m, 'image/png'); }
+  if (op.key === 'fill') { const m = holesMask(t); if (!m) { say('Дыр нет - заполнять нечего.', 'bad'); return; } mask = await blob(m, 'image/png'); }
+  send('ai', op.key, { tab: t, text: text, upload: op.key !== 'relight' || t.dirty || !t.num, mask: mask, wait: 'Nano Banana 3 работает, до минуты…' });
+}
+$('save').onclick = () => { if (CUR && CUR.base) send('save', '', { tab: CUR, upload: true, wait: 'Сохраняю на холст…' }); };
 
 async function ticket() {
   if (TICKET) return TICKET;
@@ -81,128 +572,81 @@ async function snap() {
   if (!r.ok || !j || !j.ok) throw new Error((j && (j.human || j.error)) || ('HTTP ' + r.status));
   return j;
 }
-async function loadImg(name) {
-  const r = await fetch(BASE + '/pdf/mtg/img/' + encodeURIComponent(name) + '?ticket=' + encodeURIComponent(TICKET));
+async function fetchImg(name) {
+  const r = await fetch(imgURL(name));
   if (!r.ok) throw new Error('картинка не скачалась: HTTP ' + r.status);
   const url = URL.createObjectURL(await r.blob());
-  const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('картинка не читается')); i.src = url; });
-  const k = Math.min(1, 2048 / Math.max(im.width, im.height));
-  const W = Math.round(im.width * k), H = Math.round(im.height * k);
-  [work, orig, mask].forEach(c => { c.width = W; c.height = H; });
-  wx.drawImage(im, 0, 0, W, H); ox.drawImage(im, 0, 0, W, H); mx.clearRect(0, 0, W, H);
-  undo = []; maskUsed = false; crop = null; fit(); render();
+  return await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('картинка не читается')); i.src = url; });
 }
-function fit() {
-  const pnl = $('panel').getBoundingClientRect().height; document.documentElement.style.setProperty('--panel', pnl + 'px');
-  const aw = innerWidth, ah = innerHeight - pnl, k = Math.min(aw / work.width, ah / work.height);
-  view.width = work.width; view.height = work.height; view.style.width = (work.width * k) + 'px'; view.style.height = (work.height * k) + 'px';
-}
-addEventListener('resize', () => { if (work.width) { fit(); render(); } });
-function render() {
-  vx.clearRect(0, 0, view.width, view.height); vx.drawImage(work, 0, 0);
-  if (maskUsed) { vx.globalAlpha = .45; vx.drawImage(mask, 0, 0); vx.globalAlpha = 1; }
-  if (crop) { const r = norm(crop); vx.fillStyle = 'rgba(0,0,0,.55)';
-    vx.fillRect(0, 0, view.width, r.y); vx.fillRect(0, r.y + r.h, view.width, view.height - r.y - r.h);
-    vx.fillRect(0, r.y, r.x, r.h); vx.fillRect(r.x + r.w, r.y, view.width - r.x - r.w, r.h);
-    vx.strokeStyle = '#f5c542'; vx.lineWidth = Math.max(2, view.width / 300); vx.strokeRect(r.x, r.y, r.w, r.h); }
-}
-function norm(c) { return { x: Math.min(c.x0, c.x1), y: Math.min(c.y0, c.y1), w: Math.abs(c.x1 - c.x0), h: Math.abs(c.y1 - c.y0) }; }
-function pt(e) { const r = view.getBoundingClientRect(); return { x: (e.clientX - r.left) * view.width / r.width, y: (e.clientY - r.top) * view.height / r.height }; }
-function push() { undo.push({ w: wx.getImageData(0, 0, work.width, work.height), o: ox.getImageData(0, 0, orig.width, orig.height), m: mx.getImageData(0, 0, mask.width, mask.height), mu: maskUsed });
-  if (undo.length > 12) undo.shift(); }
-$('undo').onclick = () => { const u = undo.pop(); if (!u) return;
-  if (u.w.width !== work.width || u.w.height !== work.height) { [work, orig, mask].forEach(c => { c.width = u.w.width; c.height = u.w.height; }); fit(); }
-  wx.putImageData(u.w, 0, 0); ox.putImageData(u.o, 0, 0); mx.putImageData(u.m, 0, 0); maskUsed = u.mu; render(); };
-[...document.querySelectorAll('[data-tool]')].forEach(b => b.onclick = () => { tool = b.dataset.tool;
-  [...document.querySelectorAll('[data-tool]')].forEach(x => x.classList.toggle('on', x === b));
-  $('textbar').style.display = tool === 'text' ? 'flex' : 'none'; $('cropbar').style.display = tool === 'crop' ? 'flex' : 'none';
-  $('maskbar').style.display = tool === 'mask' ? 'flex' : 'none'; crop = null; fit(); render(); });
-function stroke(a, b) {
-  const lw = size * work.width / 800;
-  if (tool === 'brush') { wx.strokeStyle = color; wx.lineWidth = lw; wx.lineCap = wx.lineJoin = 'round'; wx.beginPath(); wx.moveTo(a.x, a.y); wx.lineTo(b.x, b.y); wx.stroke(); }
-  if (tool === 'erase') {
-    // ЛАСТИК ВОЗВРАЩАЕТ ИСХОДНИК (картинку, какой она пришла), а не прозрачность
-    const c = document.createElement('canvas'); c.width = work.width; c.height = work.height; const cx = c.getContext('2d');
-    cx.lineWidth = lw; cx.lineCap = cx.lineJoin = 'round'; cx.strokeStyle = '#000'; cx.beginPath(); cx.moveTo(a.x, a.y); cx.lineTo(b.x, b.y); cx.stroke();
-    cx.globalCompositeOperation = 'source-in'; cx.drawImage(orig, 0, 0);
-    wx.save(); wx.globalCompositeOperation = 'destination-out'; wx.lineWidth = lw; wx.lineCap = wx.lineJoin = 'round';
-    wx.beginPath(); wx.moveTo(a.x, a.y); wx.lineTo(b.x, b.y); wx.stroke(); wx.restore(); wx.drawImage(c, 0, 0); }
-  if (tool === 'mask') { mx.strokeStyle = '#ff2d55'; mx.lineWidth = lw * 1.6; mx.lineCap = mx.lineJoin = 'round'; mx.beginPath(); mx.moveTo(a.x, a.y); mx.lineTo(b.x, b.y); mx.stroke(); maskUsed = true; }
-}
-view.addEventListener('pointerdown', (e) => { if (BUSY || !work.width) return; view.setPointerCapture(e.pointerId); const p = pt(e);
-  if (tool === 'text') { const t = $('txt').value.trim(); if (!t) { say('Сначала напиши текст в поле ниже', 'bad'); return; }
-    push(); const fs = size * work.width / 300; wx.font = '700 ' + fs + 'px -apple-system,system-ui,sans-serif'; wx.textBaseline = 'middle';
-    wx.lineWidth = fs / 8; wx.strokeStyle = color === '#111111' ? '#fff' : '#000'; wx.strokeText(t, p.x, p.y); wx.fillStyle = color; wx.fillText(t, p.x, p.y); render(); return; }
-  if (tool === 'crop') { crop = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; drawing = true; render(); return; }
-  push(); drawing = true; last = p; stroke(p, { x: p.x + .1, y: p.y + .1 }); render(); });
-view.addEventListener('pointermove', (e) => { if (!drawing) return; const p = pt(e);
-  if (tool === 'crop') { crop.x1 = p.x; crop.y1 = p.y; render(); return; }
-  stroke(last, p); last = p; render(); });
-addEventListener('pointerup', () => { drawing = false; });
-$('cropok').onclick = () => { if (!crop) { say('Проведи пальцем рамку по картинке', 'bad'); return; } const r = norm(crop);
-  if (r.w < 8 || r.h < 8) { say('Рамка слишком маленькая', 'bad'); return; } push();
-  [[work, wx], [orig, ox], [mask, mx]].forEach(([c, x]) => { const d = x.getImageData(r.x, r.y, r.w, r.h); c.width = Math.round(r.w); c.height = Math.round(r.h); x.putImageData(d, 0, 0); });
-  crop = null; fit(); render(); say('Обрезано. «💾 На холст» - сохранить', 'ok'); };
-$('cropno').onclick = () => { crop = null; render(); };
-$('maskclr').onclick = () => { push(); mx.clearRect(0, 0, mask.width, mask.height); maskUsed = false; render(); };
-
-function blob(c, type, q) { return new Promise(ok => c.toBlob(ok, type, q)); }
 async function upload(b) {
   const r = await fetch(BASE + '/pdf/mtg/up?ticket=' + encodeURIComponent(TICKET), { method: 'POST', body: b, headers: { 'Content-Type': b.type } });
   const j = await r.json().catch(() => null);
   if (!r.ok || !j || !j.ok) throw new Error((j && (j.human || j.error)) || ('загрузка: HTTP ' + r.status));
   return j.name;
 }
-async function maskBlob() {
-  const c = document.createElement('canvas'); c.width = mask.width; c.height = mask.height; const x = c.getContext('2d');
-  x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'destination-out'; x.drawImage(mask, 0, 0);
-  const y = document.createElement('canvas'); y.width = c.width; y.height = c.height; const yy = y.getContext('2d');
-  yy.fillStyle = '#fff'; yy.fillRect(0, 0, y.width, y.height); yy.drawImage(c, 0, 0);
-  return blob(y, 'image/png');
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+async function waitReq(req) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 300000) {
+    await sleep(2500);
+    let j = null; try { j = await snap(); } catch (e) { continue; }
+    SNAP = j; if (j.req === req) return j;
+  }
+  return null;
 }
-async function send(act, op) {
-  if (BUSY) return; BUSY = true; [...document.querySelectorAll('button')].forEach(b => b.disabled = true);
+async function send(act, op, o) {
+  if (BUSY) return; BUSY = true; document.body.classList.add('busy');
+  const t = o.tab;
   try {
-    say(act === 'save' ? 'Сохраняю на холст…' : 'Отправляю в Nano Banana 3…');
-    await ticket();
-    let b = await blob(work, 'image/png'); if (b.size > 8 * 1024 * 1024) b = await blob(work, 'image/jpeg', .92);
-    const name = await upload(b);
-    const mname = (act === 'ai' && op === 'edit' && maskUsed) ? await upload(await maskBlob()) : '';
-    const r = await fetch(BASE + '/pdf/mtg/event?ticket=' + encodeURIComponent(TICKET), { method: 'POST',
-      body: JSON.stringify({ kind: 'img', ns: NS, num: NUM, act: act, op: op || '', name: name, mask: mname,
-        base: SNAP ? SNAP.version : '', text: $('ask').value.trim() }) });
+    await ticket(); const req = rid();
+    const body = { kind: 'img', ns: NS, num: NUM, act: act, op: op || '', base: SNAP ? (SNAP.work || '') : '', req: req, tab: t ? t.id : '',
+      cnum: o.cnum || (t && t.num) || 0, text: o.text || '', name: '', mask: '' };
+    if (o.upload) { say('Отправляю картинку…'); body.name = await upload(await flatBlob(t)); }
+    if (o.mask) body.mask = await upload(o.mask);
+    say(o.wait || 'Работаю…');
+    const r = await fetch(BASE + '/pdf/mtg/event?ticket=' + encodeURIComponent(TICKET), { method: 'POST', body: JSON.stringify(body) });
     const j = await r.json().catch(() => null);
     if (!r.ok || !j || !j.ok) throw new Error((j && (j.human || j.error)) || ('HTTP ' + r.status));
-    say((act === 'save' ? 'Отправил. ' : 'Nano Banana 3 работает, до минуты. ') + 'Результат - в чате и здесь.', 'ok');
-    await waitNew(SNAP ? SNAP.version : '');
-  } catch (e) { say(String(e.message || e), 'bad'); }
-  BUSY = false; [...document.querySelectorAll('button')].forEach(b => b.disabled = false); prices();
+    const s = await waitReq(req);
+    if (!s) { say('Бот ещё работает - результат придёт в чат.', ''); if (act === 'load' && t && !t.base) dropTab(t); }
+    else await apply(s, t, o);
+  } catch (e) { say(String(e.message || e), 'bad'); if (act === 'load' && t && !t.base) dropTab(t); }
+  BUSY = false; document.body.classList.remove('busy'); after(true);
 }
-async function waitNew(was) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < 240000) {
-    await new Promise(r => setTimeout(r, 3000));
-    let j = null; try { j = await snap(); } catch (e) { continue; }
-    if (j.version !== was) { SNAP = j; if (j.image !== (SNAP_IMG || '')) { SNAP_IMG = j.image; await loadImg(j.image); }
-      say(j.note || 'Готово.', j.bad ? 'bad' : 'ok'); return; }
-  }
-  say('Бот ещё работает - смотри чат.', '');
+function dropTab(t) { const i = TABS.indexOf(t); if (i >= 0) TABS.splice(i, 1); if (CUR === t || !CUR) CUR = TABS[0] || null; }
+async function apply(s, t0, o) {
+  const r = s.result || {}, t = TABS.find(x => x.id === r.tab) || t0 || CUR;
+  if (r.as === 'base' && r.image && t) { const im = await fetchImg(r.image); push(t); const keep = { undo: t.undo }; setImage(t, im); t.undo = keep.undo; t.num = r.num || t.num; t.dirty = false; CUR = t; Z = 1; PX = PY = 0; }
+  else if (r.as === 'obj' && r.image && t) { const im = await fetchImg(r.image); const c = mk(im.width, im.height); c.getContext('2d').drawImage(im, 0, 0); CUR = t; addObj(t, c); CLIP = c; TOOL = 'move'; setTool('move'); }
+  else if (r.as === 'new' && r.image && t) { setImage(t, await fetchImg(r.image)); t.num = r.num || t.num; t.title = r.title || t.title; t.dirty = false; CUR = t; Z = 1; PX = PY = 0; }
+  else if (r.as === 'saved' && t) { t.num = r.num || t.num; t.dirty = false; }
+  if (o && o.tab && !o.tab.base && r.as !== 'new') dropTab(o.tab);
+  const chat = r.as === 'chat' && o && o.chat && tg && tg.close;
+  say(s.note || 'Готово.', s.bad ? 'bad' : 'ok', chat ? ['↗ В чат', () => tg.close()] : null);
 }
-let SNAP_IMG = '';
-function prices() {
-  const bar = $('aibar'); bar.innerHTML = '';
-  (SNAP && SNAP.ops || []).forEach(o => { const b = document.createElement('button'); b.className = 'ai';
-    b.textContent = o.label + (o.price ? ' · ' + o.price : ''); b.onclick = () => {
-      if (o.key === 'edit' && !$('ask').value.trim()) { say('Напиши, что поменять, в поле выше', 'bad'); return; }
-      send('ai', o.key); }; bar.appendChild(b); });
-  if (SNAP && SNAP.free_note) { const s = document.createElement('div'); s.style.cssText = 'color:var(--dim);font-size:12px;width:100%';
-    s.textContent = SNAP.free_note; bar.appendChild(s); }
-}
-$('save').onclick = () => send('save');
+
+// ═══ КЛАВИШИ НА КОМПЬЮТЕРЕ ═══
+document.addEventListener('keydown', (e) => {
+  if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  const t = CUR, m = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (m && k === 'z') { e.preventDefault(); (e.shiftKey ? $('redo') : $('undo')).click(); }
+  else if (m && k === 'y') { e.preventDefault(); $('redo').click(); }
+  else if (m && k === 'v' && CLIP) { e.preventDefault(); paste(); after(true); }
+  else if (m && k === 'c' && t && t.sel) { e.preventDefault(); selCut(true); after(true); }
+  else if (m && k === 'x' && t && t.sel) { e.preventDefault(); selCut(false); after(true); }
+  else if ((k === 'delete' || k === 'backspace') && t && t.selObj) { push(t); t.objs.splice(t.objs.indexOf(t.selObj), 1); t.selObj = null; after(true); }
+  else if (k === 'escape' && t) { t.sel = null; t.selObj = null; after(true); }
+});
+
 (async () => {
+  setTool('brush');
   if (!INIT) { say('Telegram не передал подпись - открой редактор кнопкой из чата.', 'bad'); return; }
   if (!API || !BASE || !NUM || !NS) { say('Ссылка неполная - открой редактор из чата заново.', 'bad'); return; }
-  try { SNAP = await snap(); SNAP_IMG = SNAP.image; await loadImg(SNAP.image); prices(); say(SNAP.note || 'Рисуй, обрезай, выдели область - и в Nano Banana 3.'); }
-  catch (e) { say(String(e.message || e), 'bad'); }
+  try {
+    SNAP = await snap();
+    const list = (SNAP.tabs && SNAP.tabs.length) ? SNAP.tabs : [{ num: 0, image: SNAP.image, title: '' }];
+    for (const it of list) { const t = newTab({ num: it.num, title: it.title }); setImage(t, await fetchImg(it.image)); thumb(t); if (!CUR) CUR = t; }
+    after(true); say(SNAP.note || 'Инструменты внизу, всё остальное - в «⋯ Ещё». ＋ сверху - ещё картинка во вкладку.');
+  } catch (e) { say(String(e.message || e), 'bad'); }
 })();
 </script>
