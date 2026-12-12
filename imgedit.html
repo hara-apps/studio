@@ -1,0 +1,208 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Редактор картинки</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<!--
+  ═══ РЕДАКТОР КАРТИНКИ (этап 3 Nano Banana 3, Ren 12.12) ═══
+  Картинка холста приходит от бота (снимок /pdf/mtg/project + файл /pdf/mtg/img/<имя>). Кисть, ластик, текст,
+  обрезка и «область» - в браузере, без модели. «На холст» и ИИ-операции: страница кладёт картинку
+  (и маску области) на песочницу (/pdf/mtg/up) и шлёт событие `img`; работу делает бот тем же кодом, что в чате,
+  результат приходит в чат и обратно сюда (новая версия снимка). Транспорт и пропуск - как у доски раскадровки.
+-->
+<style>
+:root{ --bg:#0f1115; --card:#171a20; --ink:#e7e9ee; --dim:#9aa2b1; --line:#262b34; --acc:#f5c542; --bad:#fb7185; --ok:#34d399; }
+*{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body{ margin:0; height:100%; background:var(--bg); color:var(--ink); font:14px/1.35 -apple-system,system-ui,Segoe UI,Roboto,sans-serif; overflow:hidden; }
+#wrap{ position:fixed; top:0; left:0; right:0; bottom:var(--panel,230px); display:flex; align-items:center; justify-content:center;
+  background:repeating-conic-gradient(#20242c 0 25%, #171a20 0 50%) 0 0/20px 20px; }
+#view{ touch-action:none; max-width:100%; max-height:100%; }
+#panel{ position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line);
+  padding:6px 8px calc(8px + env(safe-area-inset-bottom)); max-height:52vh; overflow-y:auto; }
+.bar{ display:flex; gap:5px; flex-wrap:wrap; margin:4px 0; align-items:center; }
+button{ background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:7px 9px; font:inherit; }
+button.on{ border-color:var(--acc); color:var(--acc); } button:disabled{ opacity:.45; }
+button.ai{ border-color:#6d5bd0; } button.save{ border-color:var(--ok); color:var(--ok); }
+.dot{ width:24px; height:24px; border-radius:50%; border:2px solid transparent; padding:0; }
+.dot.on{ border-color:#fff; }
+input[type=range]{ flex:1; min-width:90px; }
+input[type=text]{ flex:1; min-width:120px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px; font:inherit; }
+#say{ min-height:18px; color:var(--dim); font-size:12px; margin:2px 0; } #say.bad{ color:var(--bad); } #say.ok{ color:var(--ok); }
+.lbl{ color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.05em; margin-top:6px; }
+</style>
+<div id="wrap"><canvas id="view"></canvas></div>
+<div id="panel">
+  <div id="say">Открываю картинку…</div>
+  <div class="bar" id="tools">
+    <button data-tool="brush" class="on">✏ Кисть</button><button data-tool="erase">🧽 Ластик</button>
+    <button data-tool="text">🔤 Текст</button><button data-tool="crop">✂ Обрезка</button><button data-tool="mask">🎯 Область</button>
+    <button id="undo">↩</button>
+  </div>
+  <div class="bar" id="cols"></div>
+  <div class="bar"><span class="lbl">Размер</span><input id="size" type="range" min="2" max="120" value="18"></div>
+  <div class="bar" id="textbar" style="display:none"><input id="txt" type="text" placeholder="Текст, потом тап по картинке"></div>
+  <div class="bar" id="cropbar" style="display:none"><button id="cropok">✅ Обрезать</button><button id="cropno">Отмена</button></div>
+  <div class="bar" id="maskbar" style="display:none"><span style="color:var(--dim);font-size:12px">Закрась, что поменять, и нажми «✨ Правка»</span><button id="maskclr">Стереть область</button></div>
+  <div class="lbl">ИИ · Nano Banana 3</div>
+  <div class="bar"><input id="ask" type="text" placeholder="Что поменять? «сделай ночь», «добавь кота»"></div>
+  <div class="bar" id="aibar"></div>
+  <div class="bar"><button id="save" class="save">💾 На холст</button></div>
+</div>
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { try { tg.ready(); tg.expand(); } catch (e) {} }
+const Q = new URLSearchParams(location.search);
+const API = (Q.get('api') || '{{API}}').replace(/\/+$/, ''), BASE = (Q.get('pdf') || '').replace(/\/+$/, '');
+const NUM = parseInt(Q.get('p') || '0', 10), NS = Q.get('ns') || '', INIT = (tg && tg.initData) || '';
+const $ = (i) => document.getElementById(i);
+const say = (t, c) => { $('say').textContent = t || ''; $('say').className = c || ''; };
+let TICKET = '', SNAP = null, BUSY = false;
+const view = $('view'), vx = view.getContext('2d');
+let work = document.createElement('canvas'), wx = work.getContext('2d');
+let orig = document.createElement('canvas'), ox = orig.getContext('2d');
+let mask = document.createElement('canvas'), mx = mask.getContext('2d');
+let tool = 'brush', color = '#ffffff', size = 18, undo = [], crop = null, maskUsed = false, drawing = false, last = null;
+const COLORS = ['#ffffff', '#111111', '#f5c542', '#ef4444', '#22c55e', '#3b82f6', '#a855f7'];
+COLORS.forEach((c, i) => { const b = document.createElement('button'); b.className = 'dot' + (i ? '' : ' on'); b.style.background = c;
+  b.onclick = () => { color = c; [...$('cols').children].forEach(x => x.classList.remove('on')); b.classList.add('on'); }; $('cols').appendChild(b); });
+$('size').oninput = function () { size = +this.value; };
+
+async function ticket() {
+  if (TICKET) return TICKET;
+  const r = await fetch(API + '/pdf/ticket', { method: 'POST', body: '{}', headers: { 'X-Init-Data': INIT } });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || !j.ticket) throw new Error('пропуск не выдан: ' + ((j && (j.error || j.human)) || ('HTTP ' + r.status)));
+  return (TICKET = j.ticket);
+}
+async function snap() {
+  await ticket();
+  const r = await fetch(BASE + '/pdf/mtg/project?ticket=' + encodeURIComponent(TICKET) + '&ns=' + NS + '&p=' + NUM + '&t=' + Date.now());
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || !j.ok) throw new Error((j && (j.human || j.error)) || ('HTTP ' + r.status));
+  return j;
+}
+async function loadImg(name) {
+  const r = await fetch(BASE + '/pdf/mtg/img/' + encodeURIComponent(name) + '?ticket=' + encodeURIComponent(TICKET));
+  if (!r.ok) throw new Error('картинка не скачалась: HTTP ' + r.status);
+  const url = URL.createObjectURL(await r.blob());
+  const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('картинка не читается')); i.src = url; });
+  const k = Math.min(1, 2048 / Math.max(im.width, im.height));
+  const W = Math.round(im.width * k), H = Math.round(im.height * k);
+  [work, orig, mask].forEach(c => { c.width = W; c.height = H; });
+  wx.drawImage(im, 0, 0, W, H); ox.drawImage(im, 0, 0, W, H); mx.clearRect(0, 0, W, H);
+  undo = []; maskUsed = false; crop = null; fit(); render();
+}
+function fit() {
+  const pnl = $('panel').getBoundingClientRect().height; document.documentElement.style.setProperty('--panel', pnl + 'px');
+  const aw = innerWidth, ah = innerHeight - pnl, k = Math.min(aw / work.width, ah / work.height);
+  view.width = work.width; view.height = work.height; view.style.width = (work.width * k) + 'px'; view.style.height = (work.height * k) + 'px';
+}
+addEventListener('resize', () => { if (work.width) { fit(); render(); } });
+function render() {
+  vx.clearRect(0, 0, view.width, view.height); vx.drawImage(work, 0, 0);
+  if (maskUsed) { vx.globalAlpha = .45; vx.drawImage(mask, 0, 0); vx.globalAlpha = 1; }
+  if (crop) { const r = norm(crop); vx.fillStyle = 'rgba(0,0,0,.55)';
+    vx.fillRect(0, 0, view.width, r.y); vx.fillRect(0, r.y + r.h, view.width, view.height - r.y - r.h);
+    vx.fillRect(0, r.y, r.x, r.h); vx.fillRect(r.x + r.w, r.y, view.width - r.x - r.w, r.h);
+    vx.strokeStyle = '#f5c542'; vx.lineWidth = Math.max(2, view.width / 300); vx.strokeRect(r.x, r.y, r.w, r.h); }
+}
+function norm(c) { return { x: Math.min(c.x0, c.x1), y: Math.min(c.y0, c.y1), w: Math.abs(c.x1 - c.x0), h: Math.abs(c.y1 - c.y0) }; }
+function pt(e) { const r = view.getBoundingClientRect(); return { x: (e.clientX - r.left) * view.width / r.width, y: (e.clientY - r.top) * view.height / r.height }; }
+function push() { undo.push({ w: wx.getImageData(0, 0, work.width, work.height), o: ox.getImageData(0, 0, orig.width, orig.height), m: mx.getImageData(0, 0, mask.width, mask.height), mu: maskUsed });
+  if (undo.length > 12) undo.shift(); }
+$('undo').onclick = () => { const u = undo.pop(); if (!u) return;
+  if (u.w.width !== work.width || u.w.height !== work.height) { [work, orig, mask].forEach(c => { c.width = u.w.width; c.height = u.w.height; }); fit(); }
+  wx.putImageData(u.w, 0, 0); ox.putImageData(u.o, 0, 0); mx.putImageData(u.m, 0, 0); maskUsed = u.mu; render(); };
+[...document.querySelectorAll('[data-tool]')].forEach(b => b.onclick = () => { tool = b.dataset.tool;
+  [...document.querySelectorAll('[data-tool]')].forEach(x => x.classList.toggle('on', x === b));
+  $('textbar').style.display = tool === 'text' ? 'flex' : 'none'; $('cropbar').style.display = tool === 'crop' ? 'flex' : 'none';
+  $('maskbar').style.display = tool === 'mask' ? 'flex' : 'none'; crop = null; fit(); render(); });
+function stroke(a, b) {
+  const lw = size * work.width / 800;
+  if (tool === 'brush') { wx.strokeStyle = color; wx.lineWidth = lw; wx.lineCap = wx.lineJoin = 'round'; wx.beginPath(); wx.moveTo(a.x, a.y); wx.lineTo(b.x, b.y); wx.stroke(); }
+  if (tool === 'erase') {
+    // ЛАСТИК ВОЗВРАЩАЕТ ИСХОДНИК (картинку, какой она пришла), а не прозрачность
+    const c = document.createElement('canvas'); c.width = work.width; c.height = work.height; const cx = c.getContext('2d');
+    cx.lineWidth = lw; cx.lineCap = cx.lineJoin = 'round'; cx.strokeStyle = '#000'; cx.beginPath(); cx.moveTo(a.x, a.y); cx.lineTo(b.x, b.y); cx.stroke();
+    cx.globalCompositeOperation = 'source-in'; cx.drawImage(orig, 0, 0);
+    wx.save(); wx.globalCompositeOperation = 'destination-out'; wx.lineWidth = lw; wx.lineCap = wx.lineJoin = 'round';
+    wx.beginPath(); wx.moveTo(a.x, a.y); wx.lineTo(b.x, b.y); wx.stroke(); wx.restore(); wx.drawImage(c, 0, 0); }
+  if (tool === 'mask') { mx.strokeStyle = '#ff2d55'; mx.lineWidth = lw * 1.6; mx.lineCap = mx.lineJoin = 'round'; mx.beginPath(); mx.moveTo(a.x, a.y); mx.lineTo(b.x, b.y); mx.stroke(); maskUsed = true; }
+}
+view.addEventListener('pointerdown', (e) => { if (BUSY || !work.width) return; view.setPointerCapture(e.pointerId); const p = pt(e);
+  if (tool === 'text') { const t = $('txt').value.trim(); if (!t) { say('Сначала напиши текст в поле ниже', 'bad'); return; }
+    push(); const fs = size * work.width / 300; wx.font = '700 ' + fs + 'px -apple-system,system-ui,sans-serif'; wx.textBaseline = 'middle';
+    wx.lineWidth = fs / 8; wx.strokeStyle = color === '#111111' ? '#fff' : '#000'; wx.strokeText(t, p.x, p.y); wx.fillStyle = color; wx.fillText(t, p.x, p.y); render(); return; }
+  if (tool === 'crop') { crop = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; drawing = true; render(); return; }
+  push(); drawing = true; last = p; stroke(p, { x: p.x + .1, y: p.y + .1 }); render(); });
+view.addEventListener('pointermove', (e) => { if (!drawing) return; const p = pt(e);
+  if (tool === 'crop') { crop.x1 = p.x; crop.y1 = p.y; render(); return; }
+  stroke(last, p); last = p; render(); });
+addEventListener('pointerup', () => { drawing = false; });
+$('cropok').onclick = () => { if (!crop) { say('Проведи пальцем рамку по картинке', 'bad'); return; } const r = norm(crop);
+  if (r.w < 8 || r.h < 8) { say('Рамка слишком маленькая', 'bad'); return; } push();
+  [[work, wx], [orig, ox], [mask, mx]].forEach(([c, x]) => { const d = x.getImageData(r.x, r.y, r.w, r.h); c.width = Math.round(r.w); c.height = Math.round(r.h); x.putImageData(d, 0, 0); });
+  crop = null; fit(); render(); say('Обрезано. «💾 На холст» - сохранить', 'ok'); };
+$('cropno').onclick = () => { crop = null; render(); };
+$('maskclr').onclick = () => { push(); mx.clearRect(0, 0, mask.width, mask.height); maskUsed = false; render(); };
+
+function blob(c, type, q) { return new Promise(ok => c.toBlob(ok, type, q)); }
+async function upload(b) {
+  const r = await fetch(BASE + '/pdf/mtg/up?ticket=' + encodeURIComponent(TICKET), { method: 'POST', body: b, headers: { 'Content-Type': b.type } });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j || !j.ok) throw new Error((j && (j.human || j.error)) || ('загрузка: HTTP ' + r.status));
+  return j.name;
+}
+async function maskBlob() {
+  const c = document.createElement('canvas'); c.width = mask.width; c.height = mask.height; const x = c.getContext('2d');
+  x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'destination-out'; x.drawImage(mask, 0, 0);
+  const y = document.createElement('canvas'); y.width = c.width; y.height = c.height; const yy = y.getContext('2d');
+  yy.fillStyle = '#fff'; yy.fillRect(0, 0, y.width, y.height); yy.drawImage(c, 0, 0);
+  return blob(y, 'image/png');
+}
+async function send(act, op) {
+  if (BUSY) return; BUSY = true; [...document.querySelectorAll('button')].forEach(b => b.disabled = true);
+  try {
+    say(act === 'save' ? 'Сохраняю на холст…' : 'Отправляю в Nano Banana 3…');
+    await ticket();
+    let b = await blob(work, 'image/png'); if (b.size > 8 * 1024 * 1024) b = await blob(work, 'image/jpeg', .92);
+    const name = await upload(b);
+    const mname = (act === 'ai' && op === 'edit' && maskUsed) ? await upload(await maskBlob()) : '';
+    const r = await fetch(BASE + '/pdf/mtg/event?ticket=' + encodeURIComponent(TICKET), { method: 'POST',
+      body: JSON.stringify({ kind: 'img', ns: NS, num: NUM, act: act, op: op || '', name: name, mask: mname,
+        base: SNAP ? SNAP.version : '', text: $('ask').value.trim() }) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j || !j.ok) throw new Error((j && (j.human || j.error)) || ('HTTP ' + r.status));
+    say((act === 'save' ? 'Отправил. ' : 'Nano Banana 3 работает, до минуты. ') + 'Результат - в чате и здесь.', 'ok');
+    await waitNew(SNAP ? SNAP.version : '');
+  } catch (e) { say(String(e.message || e), 'bad'); }
+  BUSY = false; [...document.querySelectorAll('button')].forEach(b => b.disabled = false); prices();
+}
+async function waitNew(was) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 240000) {
+    await new Promise(r => setTimeout(r, 3000));
+    let j = null; try { j = await snap(); } catch (e) { continue; }
+    if (j.version !== was) { SNAP = j; if (j.image !== (SNAP_IMG || '')) { SNAP_IMG = j.image; await loadImg(j.image); }
+      say(j.note || 'Готово.', j.bad ? 'bad' : 'ok'); return; }
+  }
+  say('Бот ещё работает - смотри чат.', '');
+}
+let SNAP_IMG = '';
+function prices() {
+  const bar = $('aibar'); bar.innerHTML = '';
+  (SNAP && SNAP.ops || []).forEach(o => { const b = document.createElement('button'); b.className = 'ai';
+    b.textContent = o.label + (o.price ? ' · ' + o.price : ''); b.onclick = () => {
+      if (o.key === 'edit' && !$('ask').value.trim()) { say('Напиши, что поменять, в поле выше', 'bad'); return; }
+      send('ai', o.key); }; bar.appendChild(b); });
+  if (SNAP && SNAP.free_note) { const s = document.createElement('div'); s.style.cssText = 'color:var(--dim);font-size:12px;width:100%';
+    s.textContent = SNAP.free_note; bar.appendChild(s); }
+}
+$('save').onclick = () => send('save');
+(async () => {
+  if (!INIT) { say('Telegram не передал подпись - открой редактор кнопкой из чата.', 'bad'); return; }
+  if (!API || !BASE || !NUM || !NS) { say('Ссылка неполная - открой редактор из чата заново.', 'bad'); return; }
+  try { SNAP = await snap(); SNAP_IMG = SNAP.image; await loadImg(SNAP.image); prices(); say(SNAP.note || 'Рисуй, обрезай, выдели область - и в Nano Banana 3.'); }
+  catch (e) { say(String(e.message || e), 'bad'); }
+})();
+</script>
