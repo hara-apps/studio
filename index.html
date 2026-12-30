@@ -80,7 +80,13 @@ button[disabled]{opacity:.45}
 .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}
 .row label{color:var(--dim);font-size:12px;min-width:76px}
 input[type=range]{flex:1;min-width:120px;accent-color:var(--accent)}
-input[type=text],textarea,select{font:inherit;font-size:14px;color:var(--ink);background:var(--card);
+.panel select{max-width:100%;flex:1;min-width:120px}
+.panel details{padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.panel summary{cursor:pointer;font-weight:600}
+.panel details p{line-height:1.45;margin:8px 0}
+.panel input[type=number]{width:100px}
+.panel button{min-height:40px}
+input[type=text],input[type=number],textarea,select{font:inherit;font-size:14px;color:var(--ink);background:var(--card);
   border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 textarea{width:100%;min-height:54px;resize:vertical}
 .txt{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;margin:6px 0}
@@ -119,7 +125,7 @@ const BASE = (Q.get('pdf') || '').replace(/\/+$/, '');
 const NUM = parseInt(Q.get('p') || '0', 10);
 const NS = Q.get('ns') || '';
 const INIT = (tg && tg.initData) || '';
-const VERSION = '587a6192f9d3';
+const VERSION = 'd17d8260e60c';
 const $ = (id) => document.getElementById(id);
 const say = (t, c) => { const e = $('say'); e.textContent = t || ''; e.className = c || ''; };
 
@@ -153,6 +159,7 @@ async function load() {
     S.subtitles = S.subtitles || { on: false }; S.transitions = S.transitions || 'cut';
     $('ttl').textContent = (j.title || 'Монтаж') + ' · №' + NUM;
     say('');
+    if (S.auto) $('bSave').textContent = 'Собрать · до ' + j.edit_stars + ' ⭐';
     if (S.clips.length) SEL = 0;
     render(); seek(0);
   } catch (e) { say(String(e && e.message || e), 'bad'); }
@@ -190,6 +197,10 @@ function showClip(k, t) {
   const s = SRC[c.src] || {};
   const { tl } = timeline();
   const local = Math.max(0, t - tl[k][0]);
+  IM.style.objectFit = V.style.objectFit = c.fit === 'blur' ? 'contain' : 'cover';
+  IM.style.filter = V.style.filter = ({film:'sepia(.14)',frost:'hue-rotate(7deg)',noir:'grayscale(1)',
+    clean:'contrast(1.015) saturate(.97)', postcard:'saturate(1.12)', match:'saturate(.91) brightness(1.035)',
+    action:'contrast(1.04)', subtitles:'brightness(.975)'})[S.auto?.look] || '';
   if (c.kind === 'photo') {
     V.pause(); V.hidden = true; IM.hidden = false;
     const want = media(s.proxy || '');
@@ -205,7 +216,7 @@ function showClip(k, t) {
     V.playbackRate = +c.speed || 1;
     const vol = c.volume == null ? 1 : +c.volume;   // в превью усиление выше 100% не слышно - потолок <video>
     V.volume = Math.max(0, Math.min(1, vol));
-    V.muted = (vol === 0);
+    V.muted = !!S.silent || (vol === 0);
   }
   CUR = k;
 }
@@ -279,9 +290,9 @@ function render() {
     e.style.width = Math.max(14, tl[k][1] * PXS - 2) + 'px';
     if (s.thumbs) e.style.backgroundImage = 'url("' + media(s.thumbs) + '")';
     const l = document.createElement('div'); l.className = 'lbl';
-    l.textContent = (c.kind === 'photo' ? '📷' : '🎞') + ' ' + tl[k][1].toFixed(1) + 'с' + ((+c.speed || 1) !== 1 ? ' ×' + c.speed : '');
+    l.textContent = (c.pin ? '📌 ' : '') + (c.kind === 'photo' ? '📷' : '🎞') + ' ' + tl[k][1].toFixed(1) + 'с' + ((+c.speed || 1) !== 1 ? ' ×' + c.speed : '');
     e.appendChild(l);
-    if (k === SEL) {
+    if (k === SEL && !c.pin) {
       const hl = document.createElement('div'); hl.className = 'h l';
       const hr = document.createElement('div'); hr.className = 'h r';
       e.appendChild(hl); e.appendChild(hr);
@@ -296,6 +307,7 @@ function render() {
     m.textContent = fmt(s); ru.appendChild(m);
   }
   paintHead(); tabs(); panel();
+  $('bSplit').disabled = $('bDel').disabled = !!S.clips[SEL]?.pin;
   $('bUndo').disabled = !UNDO.length; $('bRedo').disabled = !REDO.length;
 }
 
@@ -344,6 +356,7 @@ function clipGestures(e, k) {
   let timer = 0, drag = false, x0 = 0, moved = false;
   e.addEventListener('pointerdown', (ev) => {
     x0 = ev.clientX; moved = false;
+    if (S.clips[k].pin) return;
     timer = setTimeout(() => {
       drag = true; pause(); e.classList.add('ghost'); e.setPointerCapture(ev.pointerId);
       try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred('light'); } catch (x) {}
@@ -399,17 +412,165 @@ function del() {
 const TABS = [['clip', 'Клип'], ['text', 'Текст'], ['sound', 'Звук'], ['fmt', 'Формат']];
 function tabs() {
   const b = $('tabs'); b.innerHTML = '';
-  for (const [k, n] of TABS) { const x = document.createElement('button'); x.textContent = n; if (k === TAB) x.className = 'on'; x.onclick = () => { TAB = k; tabs(); panel(); }; b.appendChild(x); }
+  const choices = S.auto ? [...TABS, ['plans','Сценарии']] : TABS;
+  for (const [k, n] of choices) { const x = document.createElement('button'); x.textContent = n; if (k === TAB) x.className = 'on'; x.onclick = () => { TAB = k; tabs(); panel(); }; b.appendChild(x); }
 }
 function btns(row, opts, cur, fn) {
   for (const [v, n] of opts) { const b = document.createElement('button'); b.textContent = n; if (String(v) === String(cur)) b.className = 'on'; b.onclick = () => fn(v); row.appendChild(b); }
 }
 function line(p, label) { const r = document.createElement('div'); r.className = 'row'; if (label) { const l = document.createElement('label'); l.textContent = label; r.appendChild(l); } p.appendChild(r); return r; }
+function picker(p, title, opts, current, action) {
+  const box = document.createElement('select');
+  box.setAttribute('aria-label',title);
+  for (const [v, n] of opts) box.add(new Option(n, v));
+  box.value = current;
+  box.onchange = () => { push(); action(box.value); render(); seek(T); };
+  line(p,title).appendChild(box);
+  return box;
+}
+function help(p, text) {
+  line(p).appendChild(Object.assign(document.createElement('span'), { className:'hint', textContent:text }));
+}
+function takePanel(p,c) {
+  const locked = SNAP.sheet.clips[SEL]?.pin;
+  btns(line(p,'План ' + (SEL+1) + ' · ' + c.src), [[true, c.pin ? '📌 Открепить' : 'Закрепить']],
+    c.pin, () => { push(); c.pin = !c.pin; render(); });
+  if (locked && !c.pin) help(p,'Сохрани открепление перед заменой.');
+  if (locked || c.pin) return;
+  const n = Math.round(dur(c) * 30), choices = [['','Оставить как есть']];
+  for (const [a, s] of Object.entries(SRC)) {
+    if (a === c.src || (s.kind === 'photo' ? n < 15 || n > 300 : n > Math.floor(s.duration * 30 + .000001))) continue;
+    if ((s.words || s.speech_unknown) && n !== Math.floor(s.duration * 30 + .000001)) continue;
+    choices.push([a, a + ' · ' + (s.kind === 'photo' ? 'Фото' : 'Видео ' + s.duration + ' с') + ' ' + (s.desc || '').slice(0,30)]);
+  }
+  if (choices.length === 1) return help(p,'Другого дубля этой длины нет.');
+  picker(p,'Заменить',choices,'', a => {
+    const s = SRC[a]; if (!s) return;
+    const start = Math.max(0, Math.min(Math.floor(s.duration * 30 + .000001) - n,
+      Math.round((s.scan?.peak ?? s.duration/2)*30) - Math.floor(n/2)));
+    const take = s.kind === 'photo' ? {kind:'photo', motion:'none', dur:n/30}
+      : {kind:'video', in:start/30, out:(start+n)/30, speed:1, volume:1};
+    S.clips[SEL] = {...take, src:a, fit:'blur', text:c.text};
+    T = timeline().tl[SEL][0];
+  });
+}
+let MIX_MODE = 'overlay';
+const auditions = new Map();
+function soundPanel(p) {
+  const opts = [['off','Звук съёмки'], ['mute','Без звука'], ...Object.entries(SNAP.tracks)];
+  const m = S.music;
+  const query = document.createElement('input');
+  query.type = 'search';
+  query.setAttribute('aria-label','Найти запись');
+  query.placeholder = 'Название или номер';
+  if (Object.keys(SNAP.tracks).length > 1) line(p,'Поиск').appendChild(query);
+  const recordings = picker(p, 'Мои записи', opts, S.silent ? 'mute' : (m.src || 'off'), a => {
+    MIX_MODE = 'overlay';
+    S.silent = a === 'mute';
+    S.music = SNAP.tracks[a] ? {on:true, src:a, volume:.35, offset:0} : {on:false};
+  });
+  query.oninput = () => {
+    const term = query.value.trim().toLocaleLowerCase();
+    const selected = recordings.value;
+    recordings.replaceChildren();
+    for (const [id,label] of opts) {
+      if (id === selected || id === 'mute' || id === 'off' || label.toLocaleLowerCase().includes(term))
+        recordings.add(new Option(label,id));
+    }
+    recordings.value = selected;
+  };
+  if (!m.on) {
+    help(p,'Для своей песни отправь аудиофайл в личку боту и заново открой Студию. Используй записи, на которые у тебя есть права.');
+    return;
+  }
+  const time = document.createElement('input');
+  time.type = 'number'; time.step = '0.01'; time.min = 0; time.max = 36000; time.value = m.offset || 0;
+  time.setAttribute('aria-label','Начало трека');
+  time.onfocus = () => push(); time.oninput = () => {m.offset = Number(time.value);};
+  line(p,'С секунды').appendChild(time);
+  const vol = document.createElement('input'), percent = document.createElement('span');
+  vol.type = 'range'; vol.min = 0; vol.max = 100; vol.value = Math.round(m.volume*100);
+  vol.setAttribute('aria-label','Громкость записи');
+  percent.textContent = vol.value + '%';
+  vol.onpointerdown = () => push();
+  vol.oninput = () => { m.volume = vol.value/100; percent.textContent = vol.value + '%'; };
+  line(p,'Громкость').append(vol,percent);
+  const selector = document.createElement('select');
+  selector.setAttribute('aria-label', 'Режим сведения');
+  for (const [mode, title] of [['overlay','Поверх'],['sync','В ритм · сдвинуть музыку'],['recut','В ритм · подвинуть стыки фото']]) {
+    const option = new Option(title, mode); selector.add(option);
+  }
+  selector.value = MIX_MODE;
+  selector.onchange = () => { MIX_MODE = selector.value; };
+  line(p,'Сведение').append(selector);
+  help(p,'В ритм · совмещу удар с действием или склейкой, сдвинув звук до 3 секунд. Можно разрешить сдвиг стыков свободных фото до 4 кадров.');
+  for (const key of ['A','B']) {
+    const row = line(p, 'Вариант ' + key);
+    const store = document.createElement('button');
+    const saved = auditions.get(key);
+    store.textContent = saved ? 'Заменить ' + key : 'Запомнить ' + key;
+    store.onclick = () => {
+      if (!time.checkValidity() || time.value === '' || !SNAP.tracks[m.src]) {
+        say('Проверь начало трека и запись.', 'bad'); return;
+      }
+      auditions.set(key, {track:clone(m), mode:MIX_MODE});
+      panel();
+    };
+    row.appendChild(store);
+    if (saved) {
+      const restore = document.createElement('button');
+      restore.textContent = 'Выбрать ' + key;
+      restore.onclick = () => {
+        push(); S.music = clone(saved.track); MIX_MODE = saved.mode;
+        S.silent = false; render(); seek(T);
+      };
+      row.appendChild(restore);
+      help(p, SNAP.tracks[saved.track.src] + ' · с ' + saved.track.offset + ' с · ' +
+        Math.round(saved.track.volume * 100) + '% · ' +
+        selector.options[Array.from(selector.options).findIndex(o=>o.value===saved.mode)].text);
+    }
+  }
+  help(p, 'A и B хранятся до закрытия Студии. Выбери вариант и отправь пробу для прослушивания. Сам выбор бесплатный.');
+  const sample = document.createElement('button');
+  sample.textContent = '🎧 Проба в чат · до ' + SNAP.edit_stars + ' ⭐';
+  sample.onclick = async () => {
+    pause();
+    const [sh, why] = prepare();
+    if (!sh) { say(why, 'bad'); return; }
+    sample.disabled = true;
+    const ok = await event({kind:'save',num:NUM,base_version:BASEVER,sheet:sh,
+      sound:MIX_MODE,preview:true},'Проба придёт в чат. Проект не изменится.');
+    if (!ok) sample.disabled = false;
+  };
+  line(p).append(sample);
+  help(p,'Проба стоит как одна правка. Сохранение и экспорт оплачиваются отдельно.');
+}
 function panel() {
   const p = $('panel'); p.innerHTML = '';
+  if (TAB === 'plans' && S.auto) {
+    if (SNAP.previous) btns(line(p), [[1,'Вернуть предыдущую версию']],0,() => {
+      push(); S = clone(SNAP.previous); fixSel(); render(); seek(0);
+    });
+    help(p,'Сценарий выбирается перед сборкой. Оформление можно менять во вкладке «Формат».');
+    for (const card of SNAP.library.cards) {
+      const row = document.createElement('details'), label = document.createElement('summary');
+      label.textContent = card.label_ru + (card.id === S.auto.recipe ? ' · сейчас' : card.ready ? '' : ' · в разработке');
+      row.open = card.id === S.auto.recipe;
+      row.appendChild(label);
+      for (const text of [card.applies_when_ru, card.story_beats_ru.join(' → '), card.fallback_ru]) {
+        row.appendChild(Object.assign(document.createElement('p'), {textContent:text}));
+      }
+      p.appendChild(row);
+    }
+    return;
+  }
   if (TAB === 'clip') {
     const c = S.clips[SEL];
     if (!c) { p.textContent = 'Выбери клип на таймлайне.'; return; }
+    if (S.auto) {
+      takePanel(p,c);
+      if (c.pin || SNAP.sheet.clips[SEL]?.pin) return;
+    }
     if (c.kind !== 'photo') {
       btns(line(p, 'Скорость'), [[0.5, '0.5×'], [1, '1×'], [2, '2×']], +c.speed || 1, (v) => {
         push(); c.speed = v; c.dur = r3(((+c.out) - (+c.in)) / v); render(); seek(T); });
@@ -471,6 +632,8 @@ function panel() {
         r.appendChild(sl); r.appendChild(o);
       }
     }
+    if (S.auto) soundPanel(p);
+    else {
     const m = S.music;
     btns(line(p, 'Музыка'), [[true, 'Вкл'], [false, 'Выкл']], !!m.on, (v) => { push(); m.on = v; if (v && !m.prompt) m.prompt = 'uplifting background music'; panel(); });
     if (m.on) {
@@ -488,6 +651,7 @@ function panel() {
       b.onclick = () => event({ kind: 'music', num: NUM, prompt: m.prompt || '' }, 'Заказал новый трек - он войдёт в следующее сохранение.');
       line(p).appendChild(b);
     }
+    }
     if (SNAP && SNAP.has_speech) {
       const s = S.subtitles;
       btns(line(p, 'Субтитры'), [[true, 'Вкл'], [false, 'Выкл']], !!s.on, (v) => { push(); s.on = v; if (v && !s.style) s.style = 'karaoke'; panel(); });
@@ -496,7 +660,16 @@ function panel() {
     return;
   }
   if (TAB === 'fmt') {
-    btns(line(p, 'Формат'), [['9:16', '9:16'], ['1:1', '1:1'], ['16:9', '16:9']], S.format || '9:16', (v) => { push(); S.format = v; render(); seek(T); });
+    btns(line(p, 'Формат'), [['9:16', '9:16'], ['4:5', '4:5'], ['1:1', '1:1'], ['16:9', '16:9']], S.format || '9:16', (v) => { push(); S.format = v; render(); seek(T); });
+    if (S.auto) {
+      picker(p,'Оформление',Object.entries(SNAP.library.looks), S.auto.look, v => {
+    S.auto.look = v;
+    if (v === 'subtitles') S.subtitles = {on:true,style:'clean'};
+  });
+  help(p,'В плеере показан пример цвета. Рамки, акценты и титры проверяй в пробном ролике. Титры требуют распознанной речи.');
+      help(p,'В предпросмотре цвет приблизительный. Полный кадр сохранится с мягким фоном.');
+      return;
+    }
     btns(line(p, 'Стыки'), [['cut', 'Склейка'], ['crossfade', 'Наплыв']], S.transitions || 'cut', (v) => { push(); S.transitions = v; render(); seek(T); });
   }
 }
@@ -506,9 +679,14 @@ function prepare() {
   const out = clone(S);
   for (const c of out.clips) { if (c.kind !== 'photo') { c.speed = +c.speed || 1; c.dur = r3(((+c.out) - (+c.in)) / c.speed); } }
   const t = (function () { const o = S; S = out; const r = timeline().total; S = o; return r; })();
+  if (out.auto && out.clips.some(c => {
+    const s = SRC[c.src];
+    return s && s.kind !== 'photo' && (s.words || s.speech_unknown) &&
+      (c.in !== 0 || Math.abs(c.out - s.duration) > 1/30 || c.speed !== 1);
+  })) return [null, 'В Авто оставь видео с речью целиком и с исходной скоростью.'];
   out.target_sec = r3(t);
-  const max = LIM.max_sec || 90;
-  if (t > max) return [null, 'Ролик длиннее ' + max + ' с - укороти.'];
+  const max = Math.min(LIM.max_sec || 90, S.auto?.ceiling || Infinity);
+  if (r3(t) > max) return [null, 'Ролик длиннее ' + max + ' с - укороти.'];
   for (const x of out.texts) { x.start = r3(Math.max(0, +x.start)); x.end = r3(Math.min(t, +x.end)); }
   out.texts = out.texts.filter((x) => x.text && x.text.trim() && x.end > x.start + 0.2);
   return [out, ''];
@@ -528,8 +706,9 @@ async function save() {
   const [sh, why] = prepare();
   if (!sh) { say(why, 'bad'); return; }
   $('bSave').disabled = true;
-  const ok = await event({ kind: 'save', num: NUM, base_version: BASEVER, sheet: sh },
-    'Сохранено. Соберу финал и пришлю в чат.');
+  const mix = sh.auto && sh.music?.on && !sh.silent && MIX_MODE !== 'overlay' ? {sound:MIX_MODE} : {};
+  const ok = await event({ kind: 'save', num: NUM, base_version: BASEVER, sheet: sh, ...mix },
+    'Передал на проверку. Результат придёт в чат.');
   if (ok) setTimeout(() => { try { tg && tg.close(); } catch (e) {} }, 1200);
   else $('bSave').disabled = false;
 }
